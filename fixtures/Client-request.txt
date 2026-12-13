@@ -1,0 +1,5 @@
+Fix the mobile layout.
+Check the existing calendar integration.
+Add WhatsApp integration.
+Add an AI chatbot.
+Add multilingual support.

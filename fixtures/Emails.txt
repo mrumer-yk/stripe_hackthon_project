@@ -1,0 +1,17 @@
+From Northwind Studio <buyer@example.com>
+Subject: NW-104 | Small changes
+
+Hi Cedar Studio,
+Please fix the mobile layout and check the existing calendar integration. Could you also add WhatsApp integration, an AI chatbot and multilingual support?
+Thanks, Maya
+
+Counteroffer
+My total budget is USD 900. WhatsApp and the chatbot are essential. What would we defer?
+
+Clarification case
+Could you add recurring calendar bookings across multiple time zones? We already paid for calendar integration.
+Expected review: prior delivery does not establish coverage for new features.
+
+Duplicate case
+Please add WhatsApp. Also please include WhatsApp integration in the quote.
+Expected result: one service only.
