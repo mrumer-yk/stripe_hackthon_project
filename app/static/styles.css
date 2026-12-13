@@ -153,3 +153,6 @@ legend .helper { display: inline; margin-left: .3rem; }
   .card { box-shadow: none; }
   .layout { display: block; }
 }
+
+.quote-chat-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
+.quote-chat-answer:not(:empty) { margin-top: 1rem; }
