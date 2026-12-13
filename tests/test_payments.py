@@ -109,7 +109,7 @@ def test_creates_and_attaches_only_one_exact_deposit_line(monkeypatch):
     ) == "https://invoice.stripe.com/i/sandbox-test"
     assert checkpoints == {"customer": "cus_demo", "invoice": "in_demo", "item": "ii_demo"}
     assert [options["idempotency_key"] for method, _, options in calls if method == "POST"] == [
-        "scopepay:attempt-1:customer", "scopepay:attempt-1:invoice", "scopepay:attempt-1:item", "scopepay:attempt-1:finalize",
+        "scopepay:attempt-1:customer:export-v1", "scopepay:attempt-1:invoice", "scopepay:attempt-1:item", "scopepay:attempt-1:finalize:export-v1",
     ]
 
 
