@@ -238,6 +238,9 @@ atomic deliverables. Preserve their request IDs. Use included, previously_paid, 
 Cite the source ID and quote exact words, including the deliverable and its scope disposition,
 preserving punctuation. No match alone proves an exclusion. For paid, require matching evidence
 of full payment for the specific work. New capability on a previously paid service goes to review.
+If the agreement explicitly excludes the requested work or requires a separate quotation for
+that work, classify it as extra when the clause and the catalogue match are clear. The need
+for the seller to approve the new quotation does not make an explicit exclusion ambiguous.
 Conflicts, ambiguous work, and missing or uncertain evidence need review. Identify an optional
 canonical catalogue service ID only if the match is clear. Merge duplicate services. Never
 invent a price or clause. Provide one short explanatory sentence per deliverable."""
@@ -278,13 +281,23 @@ def review(agreement: str, requests: str, *, sample: bool = False) -> tuple[list
     numbered = {f"r{index}": line for index, line in enumerate(request_lines, start=1)}
     sources = _sources(agreement)
     allow_demo_ai = not sample or (is_sample_agreement(agreement) and is_sample_requests(requests))
+    exact_fixture = sample and is_sample_agreement(agreement) and _normalize(requests) == _samples()[2]
     if allow_demo_ai and os.getenv("OPENAI_API_KEY", "").strip():
         try:
             proposed = _run_openai(sources, numbered)
-            return _validated(proposed, numbered, sources), "OpenAI analysis"
+            validated = _validated(proposed, numbered, sources)
+            if exact_fixture:
+                expected = _sample_analysis(sources, numbered)
+                by_request = {row["id"].split("-")[0]: row for row in validated}
+                if len(validated) != len(expected) or any(
+                    by_request.get(row["id"].split("-")[0], {}).get("decision") != row["decision"]
+                    for row in expected
+                ):
+                    return expected, "OpenAI responded · verified example shown because classification differed"
+            return validated, "OpenAI analysis"
         except (OpenAIError, ValidationError, ValueError):
             pass
-    if sample and is_sample_agreement(agreement) and _normalize(requests) == _samples()[2]:
+    if exact_fixture:
         return _sample_analysis(sources, numbered), "Example analysis"
     lines = [
         _manual_row(identifier, request[:250], "AI analysis was unavailable. Review this request using the original agreement.")

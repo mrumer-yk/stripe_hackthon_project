@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 from hashlib import scrypt, sha256
 import hmac
@@ -76,12 +77,31 @@ def throttle(request, group, limit, window=60):
         THROTTLE[key] = count + 1, end
 
 
+async def check_stripe_on_startup():
+    logger = logging.getLogger("uvicorn.error")
+    try:
+        await run_in_threadpool(payments.verify_sandbox)
+    except payments.PaymentError:
+        logger.warning("ScopePay Stripe sandbox credentials could not be verified")
+    else:
+        logger.info("ScopePay Stripe sandbox account and test mode verified")
+
+
 @asynccontextmanager
 async def lifespan(app):
     if os.getenv("RENDER") and not all(os.getenv(key) for key in ("DATABASE_URL", "SESSION_SECRET", "APP_BASE_URL")):
         raise RuntimeError("Missing required deployment configuration")
     Base.metadata.create_all(engine)
-    yield
+    stripe_check = None
+    if os.getenv("RENDER") and os.getenv("STRIPE_SECRET_KEY"):
+        stripe_check = asyncio.create_task(check_stripe_on_startup())
+    try:
+        yield
+    finally:
+        if stripe_check:
+            stripe_check.cancel()
+            with suppress(asyncio.CancelledError):
+                await stripe_check
 
 
 app = FastAPI(title="ScopePay", lifespan=lifespan, docs_url=None, redoc_url=None)
