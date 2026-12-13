@@ -135,7 +135,23 @@
 </form>
 <p class="helper">{{ 'Already have a workspace?' if page == 'signup' else 'New to ScopePay?' }} <a href="{{ '/login' if page == 'signup' else '/signup' }}">{{ 'Log in' if page == 'signup' else 'Create a workspace' }}</a></p>
 </section>
-{% if page == 'login' %}</div>{% endif %}
+{% if page == 'login' %}
+</div>
+<details class="card line-top" id="explore-features">
+  <summary class="button outline">Explore features</summary>
+  <section class="stack line-top" aria-labelledby="feature-value-title">
+    <h2 id="feature-value-title">From a change request to a verified deposit</h2>
+    <p>A standard payment link lets a buyer pay a price you already agreed on. ScopePay helps both sides agree on the work and price first, then sends the buyer to Stripe for payment.</p>
+    <div class="feature-strip">
+      <article><h3>Agree on scope</h3><p>Draft a Statement of Work with AI or bring your own agreement. The client accepts an exact version, so future changes have a shared baseline.</p></article>
+      <article><h3>Explain what costs extra</h3><p>AI compares new requests with the agreed scope and cites the relevant evidence. The agency reviews the findings, edits prices, and approves the quote.</p></article>
+      <article><h3>Find a package that fits</h3><p>The buyer chats with a negotiation agent about budget and must-haves. It suggests approved packages and shows what is deferred. The agency controls discounts and counteroffers.</p></article>
+      <article><h3>Collect and track the deposit</h3><p>The buyer explicitly accepts the package and opens a Stripe-hosted invoice. A signed webhook updates the receipt and remaining balance after verification.</p></article>
+    </div>
+    <p>Agencies can set billing defaults and track project history, quotes, and deposit status in their workspace.</p>
+  </section>
+</details>
+{% endif %}
 {% elif page == 'setup' %}
 <section class="card">
 <h1>Agency settings</h1>
