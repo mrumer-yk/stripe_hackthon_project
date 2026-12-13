@@ -43,32 +43,6 @@ if (review && subtotal) {
 
 document.querySelector("[data-print]")?.addEventListener("click", () => window.print());
 
-const quoteChat = document.querySelector("[data-quote-chat]");
-if (quoteChat) {
-  const answer = document.querySelector("[data-quote-answer]");
-  const button = quoteChat.querySelector("button");
-  const budgetForm = document.querySelector(".negotiate form");
-  quoteChat.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (button.disabled) return;
-    button.disabled = true;
-    answer.textContent = "Checking the approved quote…";
-    try {
-      const data = new URLSearchParams(new FormData(quoteChat));
-      const budget = new FormData(budgetForm);
-      data.set("budget", budget.get("budget") || "");
-      budget.getAll("required").forEach((item) => data.append("required", item));
-      const response = await fetch(quoteChat.action, { method: "POST", body: data });
-      const result = await response.json();
-      answer.textContent = response.ok ? result.answer : result.detail;
-    } catch {
-      answer.textContent = "The quote assistant is unavailable. Try again or ask the agency.";
-    } finally {
-      button.disabled = false;
-    }
-  });
-}
-
 const paymentNotice = document.querySelector("[data-poll]");
 if (paymentNotice) {
   let checks = 0;

@@ -100,6 +100,16 @@ class QuoteTerms(Base):
     deposit_bps: Mapped[int]
 
 
+class QuoteConversation(Base):
+    __tablename__ = "sp_quote_conversations"
+    change_id: Mapped[str] = mapped_column(ForeignKey("sp_changes.id"), primary_key=True)
+    browser: Mapped[str] = mapped_column(String(64), primary_key=True)
+    budget: Mapped[str] = mapped_column(String(20), default="")
+    required: Mapped[list] = mapped_column(JSON, default=list)
+    turns: Mapped[list] = mapped_column(JSON, default=list)
+    offer: Mapped[dict | None] = mapped_column(JSON)
+
+
 class Counteroffer(Base):
     __tablename__ = "sp_counteroffers"
     change_id: Mapped[str] = mapped_column(ForeignKey("sp_changes.id"), primary_key=True)

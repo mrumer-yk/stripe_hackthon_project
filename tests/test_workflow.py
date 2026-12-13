@@ -217,7 +217,7 @@ def test_buyer_chat_is_read_only(monkeypatch):
     from app import buyer_chat
     _, change_id, token, _ = sample()
     offer = main.buyer(request(), token)
-    assert b"Ask about this quote" in offer.body
+    assert b"Negotiate this quote" in offer.body
 
     def match(question, visible):
         assert all("id" not in line for line in visible)
@@ -240,13 +240,21 @@ def test_buyer_chat_is_read_only(monkeypatch):
                         if "WhatsApp" in line["deliverable"])
         assert whatsapp["excerpt"] in explanation
     assert "does not contain enough information" in ask("Why does Google login cost $300?")
-    affordable = ask("What can I get for $700?")
+    initial = ask("Can you cut the price?")
+    assert "lower-cost option" in initial
+    affordable = ask("I have $700, need WhatsApp, and why does WhatsApp cost $300?")
+    assert "Approved evidence:" in affordable
+    assert "Must-haves: Add WhatsApp integration" in affordable
+    assert "No approved package fits" in ask("Also keep the chatbot")
+    assert "$800.00" in ask("$900")
+    assert "Must-haves: Add WhatsApp integration" in ask("Drop the chatbot")
+    assert b"Review this package" in main.buyer(request(), token).body
     assert all(word in affordable for word in ("WhatsApp", "multilingual", "$700.00", "$210.00"))
     assert "No approved package fits" in ask("What can I get for $100?")
-    assert "What is your total budget" in ask("Can you reduce the price?")
+    assert "No approved package fits $100.00" in ask("Can you reduce the price?")
     reduction = ask("Can you reduce the price?", "1100")
     assert "requires agency approval" in reduction and "$1,100.00" in reduction
-    assert "$900.00" in reduction and "$1,080.00" not in reduction
+    assert "$800.00" in reduction and "$1,080.00" not in reduction
 
     with pytest.raises(main.HTTPException) as denied:
         run(main.buyer_chat(request(fields={"csrf": "invalid", "question": "Hello"}), token))
@@ -256,7 +264,14 @@ def test_buyer_chat_is_read_only(monkeypatch):
         assert change.state == "published" and change.acceptance is None and change.invoice is None
         assert sorted(line["price"] for line in change.lines if line["decision"] == "extra") == [30000, 40000, 50000]
 
+    ask("My budget is $700.")
+    reviewed = run(main.counter(request(fields={
+        "csrf": csrf(offer), "budget": "700", "required": whatsapp["id"], "chat_offer": "1",
+    }), token))
+    assert b'value="smaller" checked' in reviewed.body
+    assert b"$210.00" in reviewed.body
     terms = {"csrf": csrf(offer), "choice": "smaller", "budget": "700", "agree": "on",
+             "chat_offer": "1", "required": whatsapp["id"],
              "name": "Maya", "email": "buyer@example.com"}
     assert run(main.accept(request(fields=terms), token)).status_code == 303
     assert main.status(token)["deposit"] == 21000

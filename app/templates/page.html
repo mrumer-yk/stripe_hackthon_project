@@ -333,13 +333,33 @@
 {% endfor %}
 </div>
 <section class="line-top quote-chat" aria-labelledby="quote-chat-title">
-<h2 id="quote-chat-title">Ask about this quote</h2>
-<form method="post" action="{{ '/api/r/' ~ token ~ '/chat' }}" class="stack" data-quote-chat>
+<h2 id="quote-chat-title">Negotiate this quote</h2>
+{% if conversation %}
+{% for turn in conversation.turns %}
+<p><strong>You</strong> {{ turn.question }}</p>
+<p class="quote-chat-answer"><strong>ScopePay</strong> {{ turn.answer }}</p>
+{% endfor %}
+{% set offer = conversation.offer %}
+{% if offer %}
+<div class="card stack">
+<h3>Package to review · {{ offer.total|money }}</h3>
+<p>{{ offer.included|join(', ') }}</p>
+{% if offer.deferred %}<p>Deferred: {{ offer.deferred|join(', ') }}</p>{% endif %}
+{{ totals(offer) }}
+<form method="post" action="{{ root }}/options#packages">
 {{ hidden() }}
-<label>Your question<textarea name="question" rows="2" maxlength="500" required></textarea></label>
-<button class="button outline" type="submit">Ask</button>
+<input type="hidden" name="budget" value="{{ offer.budget }}">
+{% for id in conversation.required %}<input name="required" type="hidden" value="{{ id }}">{% endfor %}
+<button class="button outline" type="submit" name="chat_offer" value="1">Review this package</button>
 </form>
-<div class="quote-chat-answer" data-quote-answer role="status" aria-live="polite">{{ chat_answer or "" }}</div>
+</div>
+{% endif %}
+{% endif %}
+<form method="post" action="{{ '/api/r/' ~ token ~ '/chat' }}" class="stack" data-busy="Checking the approved quote.">
+{{ hidden() }}
+<label>Your message<textarea name="question" rows="2" maxlength="500" placeholder="I have $700 and need WhatsApp. Why is the chatbot extra?" required></textarea></label>
+<button class="button outline" type="submit">Send</button>
+</form>
 </section>
 </section>
 <aside class="card negotiate">
@@ -358,10 +378,11 @@
 <form id="packages" action="{{ root }}/accept" method="post" class="stack line-top" data-busy="Accepting package…">
 {{ hidden() }}
 {% if budget is defined and budget is not none and budget != '' %}<input type="hidden" name="budget" value="{{ budget }}">{% endif %}
+{% if chat_offer %}<input type="hidden" name="chat_offer" value="1">{% endif %}
 {% for id in required|default([],true) %}<input name="required" type="hidden" value="{{ id }}">{% endfor %}
 <fieldset class="packages"><legend>Choose a package</legend>
 {% for key, offer in options.items() %}
-<label class="package"><input type="radio" name="choice" value="{{ key }}" required>
+<label class="package"><input type="radio" name="choice" value="{{ key }}"{% if preferred == key %} checked{% endif %} required>
 <span class="package-details"><span class="package-title">{{ 'Keep everything' if key == 'full' else 'Stay within budget' }}</span>
 <strong class="package-total">{{ offer.total|money }}</strong>
 {% if offer.over %}<span class="over-budget">{{ offer.over|money }} over budget</span>{% endif %}
