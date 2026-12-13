@@ -229,6 +229,15 @@
 <article class="request"><div class="request-top"><div><h3>{{ line.deliverable }}</h3>{{ tag(line.decision) }}</div><strong>{{ line.price|money }}</strong></div>{{ evidence(line) }}</article>
 {% endfor %}
 </div>
+<section class="line-top quote-chat" aria-labelledby="quote-chat-title">
+<h2 id="quote-chat-title">Ask about this quote</h2>
+<form method="post" action="{{ '/api/r/' ~ token ~ '/chat' }}" class="stack" data-quote-chat>
+{{ hidden() }}
+<label>Your question<textarea name="question" rows="2" maxlength="500" required></textarea></label>
+<button class="button outline" type="submit">Ask</button>
+</form>
+<div class="quote-chat-answer" data-quote-answer role="status" aria-live="polite"></div>
+</section>
 </section>
 <aside class="card negotiate">
 <p class="overline">Budget negotiation</p><h2>Build your package</h2>

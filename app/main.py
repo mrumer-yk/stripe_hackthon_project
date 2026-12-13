@@ -23,6 +23,7 @@ from starlette.concurrency import run_in_threadpool
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 from .db import Agency, Base, Change, Event, Login, Project, Session, engine, now, uid
+from .buyer_chat import answer as answer_buyer_question
 from .pricing import options, parse_dollars
 from .review import extract_pdf, is_sample_agreement, is_sample_requests, review
 from . import payments
@@ -459,6 +460,21 @@ async def counter(request: Request, token: str):
             raise HTTPException(409, "This quotation is no longer open.")
         budget, required, quoted = priced(data, change)
         return buyer_page(request, db, token, budget, required, quoted)
+
+
+@app.post("/api/r/{token}/chat")
+async def buyer_chat(request: Request, token: str):
+    data = await form(request)
+    question = field(data, "question", 500)
+    budget = field(data, "budget", 20, required=False)
+    throttle(request, "buyer-chat", 12)
+    with Session() as db:
+        change, _, _ = buy_context(db, token)
+        if change.state != "published":
+            raise HTTPException(409, "This quotation is no longer open.")
+        lines = change.lines
+    answer = await run_in_threadpool(answer_buyer_question, question, lines, budget, data.getlist("required"))
+    return {"answer": answer}
 
 
 @app.post("/r/{token}/accept")
