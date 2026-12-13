@@ -427,12 +427,12 @@ async def publish(request: Request, change_id: str):
         return destination(f"/changes/{change.id}")
 
 
-def buyer_page(request, db, token, budget=None, required=(), quoted=None):
+def buyer_page(request, db, token, budget=None, required=(), quoted=None, chat_answer=None):
     change, project, agency = buy_context(db, token)
     if quoted is None and change.state == "published":
         quoted = options(change.lines, None)
     return page(request, "buyer", change=change, project=project, agency=agency,
-                token=token, options=quoted or {}, budget=budget, required=required)
+                token=token, options=quoted or {}, budget=budget, required=required, chat_answer=chat_answer)
 
 
 def priced(data, change):
@@ -474,6 +474,9 @@ async def buyer_chat(request: Request, token: str):
             raise HTTPException(409, "This quotation is no longer open.")
         lines = change.lines
     answer = await run_in_threadpool(answer_buyer_question, question, lines, budget, data.getlist("required"))
+    if "text/html" in request.headers.get("accept", ""):
+        with Session() as db:
+            return buyer_page(request, db, token, chat_answer=answer)
     return {"answer": answer}
 
 
