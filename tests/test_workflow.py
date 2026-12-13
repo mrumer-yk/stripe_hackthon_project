@@ -149,9 +149,39 @@ def test_signup_login_logout():
     fields = {"csrf": csrf(signup), "name": "Cedar", "email": "owner@example.com", "password": "long sample password"}
     registered = run(main.register(request(fields=fields)))
     assert registered.status_code == 303
+    assert registered.headers["location"] == "/setup"
     cookie = cookie_for(registered)
+    settings_page = main.setup(request(cookie))
+    assert b"Default deposit" in settings_page.body
+    settings = {"csrf": csrf(settings_page), "name": "Cedar Studio",
+                "hourly_rate": "125.50", "deposit": "25.50"}
+    invalid = run(main.save_setup(request(cookie, {**settings, "deposit": "101"})))
+    assert invalid.status_code == 422
+    assert run(main.save_setup(request(cookie, settings))).headers["location"] == "/workspace"
+    assert b"125.50" in main.setup(request(cookie)).body
+    assert b"25.5" in main.setup(request(cookie)).body
     workspace = main.workspace(request(cookie))
     assert workspace.status_code == 200
+    project = run(main.new_project(request(cookie, {
+        "csrf": csrf(workspace), "name": "Example", "client": "Buyer", "email": "buyer@example.com"
+    })))
+    with main.Session() as db:
+        change = main.Change(project_id=project.headers["location"].split("/")[-1],
+                             agreement="Original scope", new_request="Add a banner", label="Manual",
+                             lines=[{"id": "banner", "deliverable": "Banner", "decision": "extra", "price": 10000}])
+        db.add(change)
+        db.commit()
+        change_id, token = change.id, main.share_token(change)
+    draft = main.change_page(request(cookie), change_id)
+    assert b"$125.50 per hour" in draft.body
+    assert run(main.publish(request(cookie, {"csrf": csrf(draft), "price_banner": "100"}), change_id)).status_code == 303
+    assert run(main.save_setup(request(cookie, {**settings, "deposit": "40"}))).status_code == 303
+    buyer = main.buyer(request(), token)
+    assert b"$25.50" in buyer.body
+    accepted = run(main.accept(request(fields={"csrf": csrf(buyer), "choice": "full", "agree": "on",
+                                              "name": "Maya", "email": "buyer@example.com"}), token))
+    assert accepted.status_code == 303
+    assert main.status(token)["deposit"] == 2550
     assert run(main.logout(request(cookie, {"csrf": csrf(workspace)}))).status_code == 303
     with pytest.raises(main.HTTPException):
         main.workspace(request(cookie))
@@ -244,3 +274,116 @@ def test_chat_uses_only_existing_demo_packages():
     ]
     assert "Google login, Dark mode for $480.00" in answer("What can I get for $700?", lines, "", ())
     assert "Analytics for $600.00" in answer("Can you reduce the price to $700?", lines, "", ("analytics",))
+
+
+def test_agreement_interview_to_buyer_quote(monkeypatch):
+    from app import review as review_module
+    from app.agreement import TOPICS
+
+    def register(email):
+        fields = {"csrf": csrf(main.signup(request())), "name": "Bengaluru Studio",
+                  "email": email, "password": "synthetic demo password"}
+        return cookie_for(run(main.register(request(fields=fields))))
+
+    owner_cookie = register("studio@example.com")
+    outsider = register("other@example.com")
+    workspace = main.workspace(request(owner_cookie))
+    created = run(main.new_project(request(owner_cookie, {
+        "csrf": csrf(workspace), "name": "US e-commerce website", "client": "US Client",
+        "email": "buyer@example.com", "create_agreement": "1",
+    })))
+    assert created.headers["location"].endswith("/agreement")
+    project_id = created.headers["location"].split("/")[-2]
+    with pytest.raises(main.HTTPException) as forbidden:
+        main.agreement_setup(request(outsider), project_id)
+    assert forbidden.value.status_code == 404
+
+    def save(action, **fields):
+        editor = main.agreement_setup(request(owner_cookie), project_id)
+        return run(main.save_agreement(request(owner_cookie, {
+            "csrf": csrf(editor), "action": action, **fields,
+        }), project_id))
+
+    brief = "We're building a $5,000 e-commerce website for a US client."
+    monkeypatch.setattr(main, "extract_terms", lambda text: (
+        {"deliverables": "e-commerce website"}, "Fixture extraction"
+    ))
+    assert save("brief", brief=brief).status_code == 303
+    assert b"e-commerce website" in main.agreement_setup(request(owner_cookie), project_id).body
+    assert save("generate", deliverables="E-commerce site with checkout").status_code == 303
+    assert b"[Needs review]" in main.agreement_setup(request(owner_cookie), project_id).body
+    assert save("answers", exclusions="Translations are excluded").status_code == 303
+    answers = dict(zip(TOPICS, (
+        "E-commerce site with checkout", "English only at launch", "Client supplies product images",
+        "Prototype then launch", "Two revisions", "A test order completes successfully",
+        "USD", "USD 5,000 total, payable upon completion", "Separate written quote and approval",
+    )))
+    assert save("generate", **answers).status_code == 303
+
+    def current_draft():
+        with main.Session() as db:
+            return db.get(main.AgreementInterview, project_id).draft
+
+    body = current_draft()
+    assert "English only at launch" in body and "Translations are excluded" not in body
+    assert save("preview", draft=body).status_code == 303
+    assert save("share", draft=body).status_code == 422
+    assert save("share", draft=body, approve="1").status_code == 303
+    with main.Session() as db:
+        version = db.scalar(main.select(main.AgreementVersion))
+        _, _, version_id, signature = main.agreement_link(version).split("/")
+    with pytest.raises(main.HTTPException):
+        main.client_agreement(request(), version_id, "a" * 64)
+    buyer = main.client_agreement(request(), version_id, signature)
+    assert b"English only at launch" in buyer.body
+    acceptance = {"csrf": csrf(buyer), "accept": "1"}
+    for _ in range(2):
+        assert run(main.accept_agreement(request(fields=acceptance), version_id, signature)).status_code == 303
+    assert save("preview", draft=body.replace("English only at launch", "French and English")).status_code == 303
+    with main.Session() as db:
+        accepted = main.accepted_agreement(db, project_id)
+        assert accepted.id == version_id and accepted.accepted and accepted.body == body
+
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    def classify(sources, requests):
+        assert requests == {"r1": "Add multilingual support"}
+        source_id = next(key for key, source in sources.items() if "English only at launch" in source.text)
+        return [review_module.Classification(
+            request_id="r1", deliverable="Add multilingual support", decision="extra",
+            source_id=source_id, excerpt="English only at launch", service_id="multilingual",
+            prior_ref=None, reason="Launch scope is limited to English.",
+        )]
+
+    monkeypatch.setattr(review_module, "_run_openai", classify)
+    project_page = main.project_page(request(owner_cookie), project_id)
+    assert b"Using the Statement of Work accepted" in project_page.body
+    analyzed = run(main.analyze(request(owner_cookie, {
+        "csrf": csrf(project_page), "agreement": "Untrusted replacement", "new_request": "Add multilingual support",
+    }), project_id))
+    assert analyzed.status_code == 303
+    change_id = analyzed.headers["location"].split("/")[-1]
+    draft = main.change_page(request(owner_cookie), change_id)
+    assert b"English only at launch" in draft.body
+    with main.Session() as db:
+        change = db.get(main.Change, change_id)
+        assert change.agreement == body and change.lines[0]["decision"] == "extra"
+        key, quote_token = change.lines[0]["id"], main.share_token(change)
+    assert run(main.publish(request(owner_cookie, {"csrf": csrf(draft), f"price_{key}": "400"}), change_id)).status_code == 303
+    quote = main.buyer(request(), quote_token)
+    assert b"English only at launch" in quote.body and b"$120.00" in quote.body
+    offered = run(main.buyer_chat(request(fields={
+        "csrf": csrf(quote), "question": "What can I get for $400?",
+    }), quote_token))
+    assert "$120.00" in offered["answer"]
+    sent = run(main.submit_counteroffer(request(fields={
+        "csrf": csrf(quote), "budget": "350", "note": "Can we phase the localization work?",
+    }), quote_token))
+    assert sent.headers["location"].endswith("#counteroffer")
+    agency_review = main.change_page(request(owner_cookie), change_id)
+    assert b"Can we phase the localization work?" in agency_review.body
+    assert b"$350.00" in agency_review.body
+    assert b"$400.00" in main.buyer(request(), quote_token).body
+    assert run(main.accept(request(fields={
+        "csrf": csrf(quote), "choice": "full", "agree": "1", "name": "US Buyer", "email": "buyer@example.com",
+    }), quote_token)).status_code == 303
+    assert main.status(quote_token)["deposit"] == 12000
