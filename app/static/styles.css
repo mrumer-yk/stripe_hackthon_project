@@ -257,3 +257,35 @@ body:has(.studio) { background: #fbfaf7; }
 .feature-disclosure[open] > summary { border-radius: 15px 15px 0 0; }
 .feature-disclosure[open] > summary::after { transform: rotate(225deg); margin-bottom: -4px; }
 .feature-disclosure > section { margin: 0; padding: clamp(1rem, 3vw, 2rem); }
+
+.feature-tour { border-top: 1px solid #ded9f3; }
+.feature-tour h2 { font-size: clamp(1.45rem, 3vw, 2rem); line-height: 1.16; }
+.feature-tour p { color: var(--muted); margin: .55rem 0 0; }
+.feature-tour h2 + p { max-width: 74ch; }
+.tour-steps, .tour-example { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .85rem; }
+.tour-steps { padding: 0; margin: 1.5rem 0 1rem; list-style: none; }
+.tour-steps li { background: white; border: 1px solid #e6e3ef; border-radius: 14px; padding: 1.1rem; }
+.tour-steps svg { display: block; width: 40px; height: 40px; padding: 9px; background: var(--tint); stroke: var(--brand); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; fill: none; border-radius: 11px; }
+.tour-steps li:nth-child(2) svg { background: #eaf2ff; stroke: #295ba5; }
+.tour-steps li:nth-child(3) svg { background: #ffefdc; stroke: #994d10; }
+.tour-steps li:last-child svg { background: #def6eb; stroke: #137355; }
+.tour-steps h3 { margin: 1rem 0 0; font-size: 1.08rem; }
+.tour-steps p, .feature-tour > p:last-child { font-size: .91rem; }
+.tour-example { background: linear-gradient(110deg,#211b43,#403080); border-radius: 14px; padding: 1.2rem; color: white; align-items: center; }
+.tour-example small { display: block; color: #ded9ff; }
+.tour-example strong { font-size: 1.35rem; }
+.tour-example div:first-child strong { font-size: .96rem; }
+.tour-example div:nth-child(3) strong { color: #93f4ce; }
+.feature-tour > p:last-child { margin-top: 1rem; }
+@media (max-width: 1000px) {
+  .tour-steps, .tour-example { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 560px) {
+  .tour-steps, .tour-example { grid-template-columns: 1fr; }
+  .tour-steps svg { float: left; margin-right: .7rem; }
+  .tour-steps h3 { line-height: 40px; margin: 0; font-size: 1rem; }
+  .tour-steps p { clear: both; }
+  .tour-example div:not(:first-child) { display: flex; align-items: center; justify-content: space-between; }
+  .tour-example div:first-child { padding-bottom: .75rem; border-bottom: 1px solid #ffffff40; }
+  .tour-example strong { font-size: 1.1rem; }
+}
