@@ -23,9 +23,9 @@ from starlette.concurrency import run_in_threadpool
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-from .db import Agency, AgencySettings, AgreementInterview, AgreementVersion, Base, Change, Counteroffer, Event, Login, Project, QuoteTerms, Session, engine, now, uid
+from .db import Agency, AgencySettings, AgreementInterview, AgreementVersion, Base, Change, Counteroffer, Event, Login, Project, QuoteConversation, QuoteTerms, Session, engine, now, uid
 from .agreement import TOPICS, extract_terms, statement
-from .buyer_chat import answer as answer_buyer_question
+from .buyer_chat import negotiate
 from .pricing import options, parse_dollars
 from .review import extract_pdf, is_sample_agreement, is_sample_requests, review
 from . import payments
@@ -632,12 +632,13 @@ def quote_deposit(db, change):
     return terms.deposit_bps if terms else 3000
 
 
-def buyer_page(request, db, token, budget=None, required=(), quoted=None, chat_answer=None):
+def buyer_page(request, db, token, budget=None, required=(), quoted=None, preferred=None, chat_offer=False):
     change, project, agency = buy_context(db, token)
     if quoted is None and change.state == "published":
         quoted = options(change.lines, None, deposit_bps=quote_deposit(db, change))
+    conversation = db.get(QuoteConversation, (change.id, digest(request.cookies.get("scopepay_csrf", ""))))
     return page(request, "buyer", change=change, project=project, agency=agency,
-                token=token, options=quoted or {}, budget=budget, required=required, chat_answer=chat_answer,
+                token=token, options=quoted or {}, budget=budget, required=required, conversation=conversation, preferred=preferred, chat_offer=chat_offer,
                 counteroffer=db.get(Counteroffer, change.id))
 
 
@@ -646,7 +647,8 @@ def priced(data, change, db):
     required = data.getlist("required")
     try:
         result = options(change.lines, parse_dollars(raw) if raw else None, required,
-                         deposit_bps=quote_deposit(db, change))
+                         deposit_bps=quote_deposit(db, change),
+                         discount_bps=0 if data.get("chat_offer") else 1000)
     except ValueError:
         raise HTTPException(422, "Enter a valid USD budget and choose services from this quotation.")
     return raw, required, result
@@ -666,7 +668,10 @@ async def counter(request: Request, token: str):
         if change.state != "published":
             raise HTTPException(409, "This quotation is no longer open.")
         budget, required, quoted = priced(data, change, db)
-        return buyer_page(request, db, token, budget, required, quoted)
+        preferred = None
+        if data.get("chat_offer"):
+            preferred = next((key for key, offer in quoted.items() if not offer["over"] and not offer["discount"]), None)
+        return buyer_page(request, db, token, budget, required, quoted, preferred, bool(data.get("chat_offer")))
 
 
 @app.post("/api/r/{token}/chat")
@@ -679,13 +684,25 @@ async def buyer_chat(request: Request, token: str):
         change, _, _ = buy_context(db, token)
         if change.state != "published":
             raise HTTPException(409, "This quotation is no longer open.")
-        lines = change.lines
-        deposit_bps = quote_deposit(db, change)
-    answer = await run_in_threadpool(answer_buyer_question, question, lines, budget, data.getlist("required"), deposit_bps)
-    if "text/html" in request.headers.get("accept", ""):
-        with Session() as db:
-            return buyer_page(request, db, token, chat_answer=answer)
-    return {"answer": answer}
+        identifier = (change.id, digest(request.cookies["scopepay_csrf"]))
+        conversation = db.get(QuoteConversation, identifier)
+        budget = budget or (conversation.budget if conversation else "")
+        required = data.getlist("required") or (conversation.required if conversation else [])
+        answer, budget, required, offer = await run_in_threadpool(
+            negotiate, question, change.lines, budget, required, quote_deposit(db, change)
+        )
+        state = db.scalar(select(Change.state).where(Change.id == change.id).with_for_update())
+        if state != "published":
+            raise HTTPException(409, "This quotation is no longer open.")
+        conversation = db.get(QuoteConversation, identifier, populate_existing=True)
+        turns = conversation.turns if conversation else []
+        db.merge(QuoteConversation(change_id=change.id, browser=identifier[1], budget=budget,
+                                   required=required, turns=[*turns, {"question": question, "answer": answer}][-12:],
+                                   offer=offer))
+        db.commit()
+        if "text/html" in request.headers.get("accept", ""):
+            return destination(f"/r/{token}#quote-chat-title")
+        return {"answer": answer}
 
 
 @app.post("/r/{token}/counteroffer")
