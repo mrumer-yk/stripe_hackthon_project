@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>{{ {'landing':'ScopePay — Get paid for extra work','workspace':'Projects','project':'Project','change':'Scope review','buyer':'Review your quotation','receipt':'Deposit receipt','signup':'Create your workspace','login':'Sign in'}.get(page, 'ScopePay') }}{% if page != 'landing' %} · ScopePay{% endif %}</title>
-<link rel="stylesheet" href="/static/styles.css?v=hero-actions-1">
+<link rel="stylesheet" href="/static/styles.css?v=login-studio-2">
 <script src="/static/ui.js" defer></script>
 </head>
 <body>
@@ -33,6 +33,7 @@
   <div class="shell nav">
     <a class="logo" href="{{ '#' if buyer_page else '/' }}" aria-label="ScopePay"><span class="logo-icon" aria-hidden="true"><i></i><i></i><i></i></span>ScopePay<span class="logo-period">.</span></a>
     {% if buyer_page %}<span class="nav-context">Client quotation · USD</span>
+    {% elif page == 'login' %}<nav aria-label="Account"><a href="/signup">Create workspace &rarr;</a></nav>
     {% elif page in ['workspace','project','change','setup','agreement_setup'] %}
     <nav aria-label="Workspace"><a href="/workspace">Projects</a>{% if agency.email %}<a href="/setup">Agency settings</a>{% endif %}<form action="/logout" method="post">{{ hidden() }}<button class="text-button" type="submit">Sign out</button></form></nav>
     {% else %}
@@ -78,9 +79,53 @@
   <article><strong>Collect a deposit</strong><p>Send a Stripe invoice and track what remains.</p></article>
 </section>
 {% elif page in ['signup','login'] %}
-<section class="card auth">
-<p class="overline">Agency access</p>
-<h1>{{ 'Create your workspace' if page == 'signup' else 'Log in to ScopePay' }}</h1>
+{% if page == 'login' %}
+<div class="login-layout">
+<section class="studio" aria-labelledby="studio-title">
+  <p class="studio-label">Agency in India &nbsp; &rarr; &nbsp; Client in the US</p>
+  <h1 id="studio-title">When the scope grows,<br><em>get paid for it.</em></h1>
+  <p class="studio-intro">ScopePay checks new requests against your agreement, helps clients negotiate a package and collects a deposit through Stripe.</p>
+  {% if demo %}
+  <div class="studio-actions">
+    <form action="/demo" method="post">{{ hidden() }}<button class="button" type="submit">Try a sample quote</button></form>
+    <form action="/demo/agency" method="post">{{ hidden() }}<button class="button outline" type="submit">Draft an agreement with AI</button></form>
+  </div>
+  <p class="studio-note">Both demos use sample data. No account needed.</p>
+  {% endif %}
+  <section class="story" aria-label="Northwind example">
+    <header><strong>Northwind Website</strong><span>Sample quote &middot; USD</span></header>
+    <div class="story-tabs">
+      <input type="radio" name="story" id="scope-step" checked>
+      <label for="scope-step">Scope review</label>
+      <input type="radio" name="story" id="budget-step">
+      <label for="budget-step">Negotiation</label>
+      <input type="radio" name="story" id="pay-step">
+      <label for="pay-step">Deposit</label>
+      <section class="story-scope">
+        <p>AI checks the agreement. The agency approves the prices.</p>
+        <div>Mobile layout fix <strong>Included</strong></div>
+        <div>Calendar integration <strong>Previously paid</strong></div>
+        <div>Three new services <b>$1,200</b></div>
+      </section>
+      <section class="story-budget">
+        <p>&ldquo;I have $900. Can we keep WhatsApp and the chatbot?&rdquo;</p>
+        <div>WhatsApp integration <b>$300</b></div>
+        <div>AI chatbot <b>$500</b></div>
+        <div>Multilingual support <strong>Deferred</strong></div>
+      </section>
+      <section class="story-pay">
+        <p>The client accepts the $800 package and opens a Stripe invoice.</p>
+        <div>Accepted quote <b>$800</b></div>
+        <div>30% deposit <b>$240</b></div>
+        <div>Balance after payment <b>$560</b></div>
+      </section>
+    </div>
+  </section>
+</section>
+{% endif %}
+<section class="card auth{% if page == 'login' %} login-sign-in{% endif %}">
+{% if page == 'signup' %}<p class="overline">Agency access</p>{% endif %}
+{% if page == 'signup' %}<h1>Create your workspace</h1>{% else %}<h2>Welcome back</h2><p class="signin-note">Log in to manage projects, quotes and deposits.</p>{% endif %}
 <form method="post" action="/{{ page }}" class="stack" data-busy="{{ 'Creating workspace…' if page == 'signup' else 'Signing in…' }}">
 {{ hidden() }}
 {% if page == 'signup' %}<label>Agency name<input name="name" autocomplete="organization" maxlength="120" required></label>{% endif %}
@@ -90,13 +135,7 @@
 </form>
 <p class="helper">{{ 'Already have a workspace?' if page == 'signup' else 'New to ScopePay?' }} <a href="{{ '/login' if page == 'signup' else '/signup' }}">{{ 'Log in' if page == 'signup' else 'Create a workspace' }}</a></p>
 </section>
-{% if page == 'login' and demo %}
-<section class="card line-top">
-<h2>Agency demo</h2>
-<p>Try creating and sharing a Statement of Work using a synthetic project.</p>
-<form action="/demo/agency" method="post">{{ hidden() }}<button class="button outline" type="submit">Try the agency demo</button></form>
-</section>
-{% endif %}
+{% if page == 'login' %}</div>{% endif %}
 {% elif page == 'setup' %}
 <section class="card">
 <h1>Agency settings</h1>
