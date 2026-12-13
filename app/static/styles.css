@@ -161,3 +161,48 @@ legend .helper { display: inline; margin-left: .3rem; }
 .quote-chat-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
 .quote-chat-answer:not(:empty) { margin-top: 1rem; }
 .agreement-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+
+body:has(.studio) { background: #fbfaf7; }
+.login-layout { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(310px, 1fr); align-items: center; gap: clamp(2rem, 5vw, 5rem); }
+.studio { background: radial-gradient(ellipse at right bottom, #5b40bc, transparent 65%), #201943; color: #fff; padding: clamp(1.6rem, 3.1vw, 3rem); border-radius: 24px; }
+.studio-label { color: #c7baff; font-size: .76rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.studio h1 { margin: 1rem 0; font-size: clamp(2.15rem, 4.15vw, 3.65rem); line-height: 1.03; letter-spacing: -.065em; }
+.studio h1 em { font: italic 1.1em Georgia, serif; color: #dfd5ff; letter-spacing: -.06em; }
+.studio-intro { color: #ebe8fb; max-width: 49ch; }
+.studio-actions { display: flex; gap: 12px; margin: 1.4rem 0 .55rem; }
+.studio-actions .button { height: 100%; background: white; color: #261961; border-color: white; font-size: .92rem; }
+.studio-actions .outline { background: transparent; color: white; border-color: #a69bcc; }
+.studio-actions .button:hover { background: #ddd4ff; color: #251750; }
+.studio-actions button:focus-visible { outline-color: white; }
+.studio-note { color: #d5ceef; font-size: .82rem; }
+.story { margin-top: 1.75rem; padding: 1.15rem 1.3rem; background: #fff; color: var(--ink); border-radius: 16px; }
+.story header, .story-tabs section div { display: flex; align-items: baseline; justify-content: space-between; gap: .65rem; }
+.story header { flex-wrap: wrap; }
+.story header span, .story-tabs p { color: var(--muted); font-size: .84rem; }
+.story-tabs { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: .8rem; }
+.story-tabs input[type=radio] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.story-tabs label { display: grid; place-items: center; text-align: center; cursor: pointer; font-size: .82rem; min-height: 44px; border-bottom: 2px solid #eceaf3; color: #656379; }
+.story-tabs input:checked + label { color: var(--brand); border-color: var(--brand); font-weight: 750; }
+.story-tabs input:focus-visible + label { outline: 2px solid var(--brand); }
+.story-tabs section { display: none; grid-column: 1 / -1; font-size: .9rem; }
+#scope-step:checked ~ .story-scope, #budget-step:checked ~ .story-budget, #pay-step:checked ~ .story-pay { display: block; }
+.story-tabs p { margin: .85rem 0 .55rem; }
+.story-tabs section div { padding: .38rem 0; }
+.story-tabs section strong { color: #176649; font-size: .82rem; }
+.login-layout .login-sign-in { background: transparent; box-shadow: none; border: 0; margin: 0; padding: 1rem; width: 100%; }
+.login-sign-in h2 { font-size: 2.15rem; letter-spacing: -.055em; }
+.signin-note { color: var(--muted); margin: .6rem 0 1.6rem; }
+.login-sign-in .stack { gap: 1.15rem; }
+.login-sign-in .helper { text-align: center; margin-top: 1.25rem; }
+@media (max-width: 870px) {
+  .login-layout { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+  .login-layout .login-sign-in { margin: auto; }
+}
+@media (max-width: 540px) {
+  .studio { padding: 1.15rem; }
+  .studio-actions { flex-direction: column; }
+  .studio-actions .button { width: 100%; }
+  .story { padding: .9rem; }
+  .story-tabs label { font-size: .76rem; }
+}
