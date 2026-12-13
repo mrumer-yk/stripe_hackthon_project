@@ -10,4 +10,8 @@
 
 **Links** [Designated GitHub repository](https://github.com/mrumer-yk/stripe_hackthon_project) · [Existing Render service](https://scopepay-ai-1no0.onrender.com/)
 
-**Release status** Public application deployed on Render with PostgreSQL. Live PDF upload, OpenAI connectivity, quote publication, negotiation, and an unpaid receipt were verified. The exact Northwind sample may show a labelled example if OpenAI classifications differ. The configured Stripe account and sandbox mode passed read-only verification. A paid sandbox transaction and its webhook delivery are pending confirmation of the event sandbox assignment.
+**Release status** Public application deployed on Render with PostgreSQL. Verified NW-104 PDF upload, live OpenAI connectivity, quote publication, budget negotiation, and Stripe sandbox receipts on the buyer and agency views. The exact synthetic example is labelled when shown after a model classification differs.
+
+**Sandbox verification** The $1,080 package received $324 and retained a $756 balance on invoice `in_1Um5rLSWpiWQnRzIqLxkQulP`. The $800 package received $240 and retained a $560 balance on invoice `in_1Um5wwSWpiWQnRzIKjzQSSxh`. ScopePay verified signed webhook delivery. The full-package test also passed a card decline, retry on the same invoice, and replay without double credit.
+
+**Tests** 38 local tests passed. Chrome verified desktop and 375 px buyer flows. The public deployment verified PostgreSQL persistence across redeploys. The demo supports USD and one sandbox merchant.
