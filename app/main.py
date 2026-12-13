@@ -1,14 +1,578 @@
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+from contextlib import asynccontextmanager
+from datetime import timedelta
+from hashlib import scrypt, sha256
+import hmac
+import logging
+import os
+from pathlib import Path
+from threading import Lock
+from time import monotonic
+import re
+from secrets import token_bytes, token_urlsafe
 
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import select, text, update
+from sqlalchemy.exc import IntegrityError
+from starlette.concurrency import run_in_threadpool
 
-@app.get('/healthz')
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
+from .db import Agency, Base, Change, Event, Login, Project, Session, engine, now, uid
+from .pricing import options, parse_dollars
+from .review import extract_pdf, is_sample_agreement, is_sample_requests, review
+from . import payments
+
+ROOT = Path(__file__).resolve().parent
+ORIGIN = os.getenv("APP_BASE_URL", "http://127.0.0.1:8899").rstrip("/")
+DEMO = os.getenv("DEMO_MODE", "true").lower() == "true"
+SECRET = os.getenv("SESSION_SECRET") or token_urlsafe(48)
+EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+COOKIE = "scopepay_session"
+
+
+def password_hash(password, salt=None):
+    salt = salt or token_bytes(16)
+    key = scrypt(password.encode(), salt=salt, n=2**15, r=8, p=1, maxmem=64 * 1024**2)
+    return f"{salt.hex()}:{key.hex()}"
+
+
+def password_matches(password, stored):
+    return hmac.compare_digest(password_hash(password, bytes.fromhex(stored.split(":")[0])), stored)
+
+
+DUMMY_HASH = password_hash(token_urlsafe(32))
+THROTTLE = {}
+THROTTLE_LOCK = Lock()
+
+
+class PrivateLinks(logging.Filter):
+    def filter(self, record):
+        if isinstance(record.args, tuple) and len(record.args) == 5:
+            client, method, path, version, status = record.args
+            path = re.sub(r"(/r/)[0-9a-f]{64}", r"\1<private>", path)
+            record.args = client, method, path, version, status
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(PrivateLinks())
+
+
+def throttle(request, group, limit, window=60):
+    if request.client is None:
+        return
+    key = group, request.client.host
+    current = monotonic()
+    with THROTTLE_LOCK:
+        expired = [key for key, (_, end) in THROTTLE.items() if end <= current]
+        for entry in expired:
+            del THROTTLE[entry]
+        count, end = THROTTLE.get(key, (0, current + window))
+        if count >= limit or (key not in THROTTLE and len(THROTTLE) >= 10000):
+            raise HTTPException(429, "Too many attempts. Try again in a minute.")
+        THROTTLE[key] = count + 1, end
+
+
+@asynccontextmanager
+async def lifespan(app):
+    if os.getenv("RENDER") and not all(os.getenv(key) for key in ("DATABASE_URL", "SESSION_SECRET", "APP_BASE_URL")):
+        raise RuntimeError("Missing required deployment configuration")
+    Base.metadata.create_all(engine)
+    yield
+
+
+app = FastAPI(title="ScopePay", lifespan=lifespan, docs_url=None, redoc_url=None)
+app.mount("/static", StaticFiles(directory=ROOT / "static", check_dir=False), name="static")
+templates = Jinja2Templates(directory=ROOT / "templates")
+templates.env.filters["money"] = lambda cents: f"${(cents or 0) // 100:,}.{(cents or 0) % 100:02d}"
+
+
+def digest(value):
+    return sha256(value.encode()).hexdigest()
+
+
+def csrf(request):
+    session = request.cookies.get(COOKIE, "")
+    nonce = request.cookies.get("scopepay_csrf") or getattr(request.state, "nonce", "")
+    return hmac.new(SECRET.encode(), f"{session}:{nonce}".encode(), "sha256").hexdigest()
+
+
+@app.middleware("http")
+async def headers(request, call_next):
+    request.state.nonce = token_urlsafe(24)
+    response = await call_next(request)
+    if not request.cookies.get("scopepay_csrf") and request.method == "GET":
+        response.set_cookie("scopepay_csrf", request.state.nonce, httponly=True,
+                            secure=ORIGIN.startswith("https:"), samesite="lax")
+    if not request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    return response
+
+
+def page(request, name, code=200, **values):
+    return templates.TemplateResponse(request=request, name="page.html", status_code=code,
+                                      context={"page": name, "csrf": csrf(request), "demo": DEMO, **values})
+
+
+@app.exception_handler(HTTPException)
+async def handle_error(request, error):
+    if request.url.path.startswith(("/api/", "/webhooks/", "/healthz")):
+        return JSONResponse({"detail": error.detail}, error.status_code)
+    return page(request, "error", error.status_code, error=error.detail)
+
+
+async def form(request):
+    data = await request.form(max_files=1, max_fields=250, max_part_size=200_000)
+    if not request.cookies.get("scopepay_csrf") or not hmac.compare_digest(str(data.get("csrf", "")), csrf(request)):
+        raise HTTPException(403, "Refresh the page before trying again.")
+    return data
+
+
+def field(data, key, size, required=True):
+    value = data.get(key, "")
+    if not isinstance(value, str) or len(value) > size or (required and not value.strip()):
+        raise HTTPException(422, f"Check the {key.replace('_', ' ')} field.")
+    return value.strip()
+
+
+def email_field(data):
+    email = field(data, "email", 254).lower()
+    if not EMAIL.fullmatch(email):
+        raise HTTPException(422, "Enter a valid email address.")
+    return email
+
+
+def owner(request, db):
+    session = db.get(Login, digest(request.cookies.get(COOKIE, "")))
+    if not session or session.expires < now():
+        raise HTTPException(401, "Log in or start a sample workspace.")
+    return db.get(Agency, session.agency)
+
+
+def own_project(request, db, project_id):
+    agency = owner(request, db)
+    project = db.get(Project, project_id)
+    if not project or project.owner != agency.id:
+        raise HTTPException(404, "Project unavailable.")
+    return project, agency
+
+
+def own_change(request, db, change_id):
+    change = db.get(Change, change_id)
+    if not change:
+        raise HTTPException(404, "Quotation unavailable.")
+    project, agency = own_project(request, db, change.project_id)
+    return change, project, agency
+
+
+def destination(path):
+    return RedirectResponse(path, 303)
+
+
+def sign_in(db, agency, path, request):
+    db.flush()
+    old = db.get(Login, digest(request.cookies.get(COOKIE, "")))
+    if old:
+        db.delete(old)
+    secret = token_urlsafe(32)
+    db.add(Login(id=digest(secret), agency=agency.id, expires=now() + timedelta(days=1)))
+    db.commit()
+    response = destination(path)
+    response.set_cookie(COOKIE, secret, httponly=True, secure=ORIGIN.startswith("https:"),
+                        samesite="lax", max_age=86400)
+    return response
+
+
+def share_token(change):
+    return hmac.new(SECRET.encode(), f"quote:{change.id}".encode(), "sha256").hexdigest()
+
+
+def buy_context(db, token):
+    if not re.fullmatch(r"[0-9a-f]{64}", token):
+        raise HTTPException(404, "Quotation link unavailable.")
+    change = db.scalar(select(Change).where(Change.token_hash == digest(token)))
+    if not change:
+        raise HTTPException(404, "Quotation link unavailable.")
+    if change.state == "superseded" or (change.expires < now() and not change.acceptance):
+        raise HTTPException(410, "This quotation has expired or been replaced.")
+    project = db.get(Project, change.project_id)
+    return change, project, db.get(Agency, project.owner)
+
+
+def project_changes(db, key):
+    return list(db.scalars(select(Change).where(Change.project_id == key).order_by(Change.created.desc())))
+
+
+@app.get("/healthz")
 def health():
-    return {'status': 'ok', 'stage': 'hosting-check'}
+    with Session() as db:
+        db.execute(text("SELECT 1"))
+    return {"status": "ok", "app": "scopepay", "database": engine.dialect.name,
+            "revision": os.getenv("RENDER_GIT_COMMIT", "local")}
 
-@app.get('/', response_class=HTMLResponse)
-def home():
-    return '''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ScopePay | Hosting check</title>
-<style>body{background:linear-gradient(135deg,#10162c,#25235b);color:white;font:17px/1.6 system-ui;margin:0;min-height:100vh;display:grid;place-items:center}main{width:min(80%,540px);padding:36px 5%;border:1px solid #62658a;border-radius:24px;background:#151e39}b,a{color:#86efd0}h1{font-size:clamp(30px,5vw,48px);line-height:1.1}p{color:#c4cce2}</style>
-<main><b>ScopePay · Hosting check</b><h1>Python is responding.</h1><p>FastAPI is online. Payments, AI and database connections have not been tested.</p><a href="/healthz">View health response →</a></main></html>'''
+
+@app.get("/")
+def landing(request: Request):
+    return page(request, "landing")
+
+
+@app.get("/signup")
+def signup(request: Request):
+    return page(request, "signup")
+
+
+@app.get("/login")
+def login(request: Request):
+    return page(request, "login")
+
+
+@app.post("/signup")
+async def register(request: Request):
+    throttle(request, "signup", 5)
+    data = await form(request)
+    name, email, password = field(data, "name", 120), email_field(data), str(data.get("password", ""))
+    if not 12 <= len(password) <= 128:
+        return page(request, "signup", 422, error="Use a password with 12 to 128 characters.")
+    hashed = await run_in_threadpool(password_hash, password)
+    with Session() as db:
+        agency = Agency(name=name, email=email, password=hashed)
+        db.add(agency)
+        try:
+            return sign_in(db, agency, "/workspace", request)
+        except IntegrityError:
+            return page(request, "signup", 409, error="That email could not be registered. Try logging in.")
+
+
+@app.post("/login")
+async def authenticate(request: Request):
+    throttle(request, "login", 8)
+    data = await form(request)
+    email, password = email_field(data), str(data.get("password", ""))
+    with Session() as db:
+        agency = db.scalar(select(Agency).where(Agency.email == email))
+        valid = await run_in_threadpool(password_matches, password[:128], agency.password if agency else DUMMY_HASH)
+        if not agency or len(password) > 128 or not valid:
+            return page(request, "login", 401, error="Check your email and password.")
+        return sign_in(db, agency, "/workspace", request)
+
+
+@app.post("/logout")
+async def logout(request: Request):
+    await form(request)
+    with Session() as db:
+        session = db.get(Login, digest(request.cookies.get(COOKIE, "")))
+        if session:
+            db.delete(session)
+            db.commit()
+    response = destination("/")
+    response.delete_cookie(COOKIE)
+    return response
+
+
+@app.post("/demo")
+async def start_demo(request: Request):
+    throttle(request, "demo", 15)
+    await form(request)
+    if not DEMO:
+        raise HTTPException(404, "Sample workspace is disabled.")
+    with Session() as db:
+        agency = Agency(name="Cedar Studio")
+        db.add(agency)
+        db.flush()
+        fixtures = ROOT.parent / "fixtures"
+        project = Project(owner=agency.id, name="Northwind Website · NW-104",
+                          client="Northwind Studio", email="buyer@example.com",
+                          agreement=(fixtures / "Agreement.txt").read_text(encoding="utf-8-sig"),
+                          new_request=(fixtures / "Client-request.txt").read_text(encoding="utf-8-sig"))
+        db.add(project)
+        db.flush()
+        return sign_in(db, agency, f"/projects/{project.id}", request)
+
+
+@app.get("/workspace")
+def workspace(request: Request):
+    with Session() as db:
+        agency = owner(request, db)
+        projects = list(db.scalars(select(Project).where(Project.owner == agency.id)))
+        for project in projects:
+            project.latest = next(iter(project_changes(db, project.id)), None)
+        return page(request, "workspace", agency=agency, projects=projects)
+
+
+@app.post("/projects")
+async def new_project(request: Request):
+    data = await form(request)
+    with Session() as db:
+        agency = owner(request, db)
+        project = Project(owner=agency.id, name=field(data, "name", 120),
+                          client=field(data, "client", 120), email=email_field(data))
+        db.add(project)
+        db.commit()
+        return destination(f"/projects/{project.id}")
+
+
+@app.get("/projects/{project_id}")
+def project_page(request: Request, project_id: str):
+    with Session() as db:
+        project, agency = own_project(request, db, project_id)
+        return page(request, "project", project=project, agency=agency, history=project_changes(db, project.id))
+
+
+@app.post("/projects/{project_id}/analyze")
+async def analyze(request: Request, project_id: str):
+    throttle(request, "analysis", 12)
+    data = await form(request)
+    with Session() as db:
+        project, agency = own_project(request, db, project_id)
+        agreement = field(data, "agreement", 60000, required=False)
+        new_request = field(data, "new_request", 12000)
+        try:
+            upload = data.get("pdf")
+            if getattr(upload, "filename", ""):
+                agreement = await run_in_threadpool(extract_pdf, await upload.read(4 * 1024 * 1024 + 1))
+            project.agreement, project.new_request = agreement, new_request
+            if not agreement or not data.get("confirmed"):
+                raise ValueError("Provide the original agreement and confirm it reflects the agreed scope.")
+            sample = is_sample_agreement(agreement) and is_sample_requests(new_request)
+            if agency.email is None and not sample:
+                raise ValueError("The guest workspace accepts only the provided synthetic demo agreement and requests.")
+            lines, label = await run_in_threadpool(lambda: review(agreement, new_request, sample=sample))
+        except ValueError as error:
+            return page(request, "project", 422, error=str(error), project=project, agency=agency,
+                        history=project_changes(db, project.id))
+        change = Change(project_id=project.id, agreement=agreement, new_request=new_request, lines=lines, label=label)
+        db.add(change)
+        db.commit()
+        return destination(f"/changes/{change.id}")
+
+
+@app.get("/changes/{change_id}")
+def change_page(request: Request, change_id: str):
+    with Session() as db:
+        change, project, agency = own_change(request, db, change_id)
+        change.share_url = f"{ORIGIN}/r/{share_token(change)}" if change.token_hash else ""
+        return page(request, "change", project=project, change=change, agency=agency)
+
+
+@app.post("/changes/{change_id}/publish")
+async def publish(request: Request, change_id: str):
+    data = await form(request)
+    with Session() as db:
+        change, project, _ = own_change(request, db, change_id)
+        db.execute(select(Project.id).where(Project.id == project.id).with_for_update()).first()
+        lines = [dict(line) for line in change.lines]
+        for line in lines:
+            key = line["id"]
+            if line["decision"] == "review":
+                line["original_decision"] = "review"
+                if data.get(f"defer_{key}"):
+                    line["decision"] = "deferred"
+                else:
+                    decision = field(data, f"decision_{key}", 24, required=False)
+                    excerpt = field(data, f"excerpt_{key}", 500, required=False)
+                    reason = field(data, f"reason_{key}", 300, required=False)
+                    normalized = " ".join(excerpt.split())
+                    if (decision not in {"included", "previously_paid", "extra"} or not reason or
+                            len(normalized) < 8 or normalized not in " ".join(change.agreement.split())):
+                        raise HTTPException(422, "Resolve each review row with an exact agreement excerpt and reason, or defer it.")
+                    line.update(decision=decision, excerpt=excerpt, reason=reason,
+                                source="Agreement · agency verified", reviewed_at=now().isoformat() + "Z")
+            if line["decision"] == "extra":
+                try:
+                    line["price"] = parse_dollars(data.get(f"price_{key}", ""))
+                    if line["price"] < 200:
+                        raise ValueError()
+                except ValueError:
+                    raise HTTPException(422, "Choose a price of at least $2.00 for each billable service.")
+        if sum(line["decision"] == "extra" for line in lines) > 10:
+            raise HTTPException(422, "Split the quotation into groups of at most ten billable services.")
+        try:
+            options(lines, None)
+        except ValueError:
+            raise HTTPException(422, "The total must be within the supported USD range.")
+        result = db.execute(update(Change).where(Change.id == change.id, Change.state == "draft").values(
+            state="published", lines=lines, token_hash=digest(share_token(change)), expires=now() + timedelta(days=7)))
+        if not result.rowcount:
+            raise HTTPException(409, "This quotation is already published.")
+        db.execute(update(Change).where(Change.project_id == project.id, Change.id != change.id,
+                                       Change.state == "published").values(state="superseded"))
+        db.commit()
+        return destination(f"/changes/{change.id}")
+
+
+def buyer_page(request, db, token, budget=None, required=(), quoted=None):
+    change, project, agency = buy_context(db, token)
+    if quoted is None and change.state == "published":
+        quoted = options(change.lines, None)
+    return page(request, "buyer", change=change, project=project, agency=agency,
+                token=token, options=quoted or {}, budget=budget, required=required)
+
+
+def priced(data, change):
+    raw = str(data.get("budget", "")).strip()
+    required = data.getlist("required")
+    try:
+        result = options(change.lines, parse_dollars(raw) if raw else None, required)
+    except ValueError:
+        raise HTTPException(422, "Enter a valid USD budget and choose services from this quotation.")
+    return raw, required, result
+
+
+@app.get("/r/{token}")
+def buyer(request: Request, token: str):
+    with Session() as db:
+        return buyer_page(request, db, token)
+
+
+@app.post("/r/{token}/options")
+async def counter(request: Request, token: str):
+    data = await form(request)
+    with Session() as db:
+        change, _, _ = buy_context(db, token)
+        if change.state != "published":
+            raise HTTPException(409, "This quotation is no longer open.")
+        budget, required, quoted = priced(data, change)
+        return buyer_page(request, db, token, budget, required, quoted)
+
+
+@app.post("/r/{token}/accept")
+async def accept(request: Request, token: str):
+    data = await form(request)
+    name, email = field(data, "name", 120), email_field(data)
+    if not data.get("agree"):
+        raise HTTPException(422, "Confirm that you agree to the selected package.")
+    with Session() as db:
+        change, _, agency = buy_context(db, token)
+        _, _, quoted = priced(data, change)
+        selected = quoted.get(field(data, "choice", 20))
+        if not selected:
+            raise HTTPException(422, "Select an available package.")
+        accepted = {**selected, "name": name, "email": email, "accepted_at": now().isoformat() + "Z",
+                    "billing_email": "buyer@example.com" if agency.email is None else email}
+        result = db.execute(update(Change).where(Change.id == change.id, Change.state == "published",
+                                                Change.expires >= now()).values(
+            state="accepted", acceptance=accepted, attempt_id=uid() if selected["deposit"] else None))
+        if not result.rowcount:
+            raise HTTPException(409, "This quotation has changed. Refresh to see the current status.")
+        db.commit()
+        return destination(f"/r/{token}/receipt")
+
+
+@app.post("/r/{token}/decline")
+async def decline(request: Request, token: str):
+    await form(request)
+    with Session() as db:
+        change, _, _ = buy_context(db, token)
+        result = db.execute(update(Change).where(Change.id == change.id, Change.state == "published").values(state="declined"))
+        if not result.rowcount:
+            raise HTTPException(409, "Only an open quotation can be declined.")
+        db.commit()
+        return destination(f"/r/{token}")
+
+
+def attempt_for(change):
+    return {"id": change.attempt_id, "customer": change.customer, "invoice": change.invoice,
+            "deposit": change.acceptance["deposit"], "change_id": change.id, "revision": change.id,
+            "item": change.item}
+
+
+def start_payment(token):
+    with Session() as db:
+        change, project, _ = buy_context(db, token)
+        if not change.attempt_id or change.payment_state in {"paid", "voided", "review"}:
+            raise HTTPException(409, "This payment cannot be started.")
+        if change.invoice_url:
+            return change.invoice_url
+        key, attempt = change.id, attempt_for(change)
+        email, title = change.acceptance["billing_email"], project.name
+    def checkpoint(**values):
+        with Session() as db:
+            db.execute(update(Change).where(Change.id == key).values(**values))
+            db.commit()
+    url = payments.create_invoice(attempt=attempt, email=email, deposit=attempt["deposit"],
+                                  title=title, checkpoint=checkpoint)
+    checkpoint(invoice_url=url)
+    with Session() as db:
+        db.execute(update(Change).where(Change.id == key, Change.payment_state == "unpaid").values(payment_state="pending"))
+        db.commit()
+    return url
+
+
+@app.post("/r/{token}/pay")
+async def pay(request: Request, token: str):
+    await form(request)
+    try:
+        url = await run_in_threadpool(start_payment, token)
+    except payments.PaymentError:
+        with Session() as db:
+            change, project, agency = buy_context(db, token)
+            return page(request, "receipt", 503, error="Sandbox payment is unavailable. Try again later.",
+                        change=change, project=project, agency=agency, token=token)
+    return destination(url)
+
+
+@app.get("/r/{token}/receipt")
+def receipt(request: Request, token: str):
+    with Session() as db:
+        change, project, agency = buy_context(db, token)
+        return page(request, "receipt", change=change, project=project, agency=agency, token=token)
+
+
+@app.get("/api/r/{token}/status")
+def status(token: str):
+    with Session() as db:
+        change, _, _ = buy_context(db, token)
+        accepted = change.acceptance or {}
+        return {"state": change.state, "payment_state": change.payment_state, "status": change.payment_state,
+                "total": accepted.get("total", 0), "deposit": accepted.get("deposit", 0),
+                "balance": accepted.get("balance", 0) if change.payment_state == "paid" else accepted.get("total", 0)}
+
+
+def apply_event(event):
+    kind = event["type"]
+    if kind not in {"invoice.paid", "invoice.payment_failed", "invoice.voided"}:
+        return
+    invoice = event["data"]["object"]
+    with Session() as db:
+        if db.get(Event, event["id"]):
+            return
+        change = db.scalar(select(Change).where(Change.invoice == invoice["id"]))
+        if not change:
+            return
+        attempt = attempt_for(change)
+        target = {"invoice.payment_failed": "failed", "invoice.voided": "voided"}.get(kind, "review")
+        if not payments.invoice_matches(invoice, attempt):
+            target = "review"
+        elif kind == "invoice.paid" and payments.verify_paid(invoice, attempt):
+            target = "paid"
+        db.add(Event(id=event["id"], change_id=change.id, kind=kind))
+        allowed = Change.payment_state != "paid" if target == "paid" else Change.payment_state.not_in(
+            ["paid", "review"] + (["voided"] if target == "failed" else []))
+        db.execute(update(Change).where(Change.id == change.id, allowed).values(payment_state=target))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            if not db.get(Event, event["id"]):
+                raise
+
+
+@app.post("/webhooks/stripe")
+async def stripe_webhook(request: Request):
+    raw = await request.body()
+    if len(raw) > 512 * 1024:
+        raise HTTPException(413, "Webhook too large.")
+    try:
+        event = payments.parse_event(raw, request.headers.get("Stripe-Signature", ""))
+        await run_in_threadpool(apply_event, event)
+    except payments.InvalidEvent:
+        raise HTTPException(400, "Invalid Stripe event.")
+    except payments.PaymentError:
+        raise HTTPException(503, "Payment verification is temporarily unavailable.")
+    return {"received": True}

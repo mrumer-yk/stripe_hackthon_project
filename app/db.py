@@ -1,0 +1,80 @@
+from datetime import datetime, timezone
+import os
+from uuid import uuid4
+
+from sqlalchemy import DateTime, ForeignKey, JSON, String, Text, create_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+
+
+def uid():
+    return uuid4().hex
+
+
+def now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Agency(Base):
+    __tablename__ = "sp_agencies"
+    id: Mapped[str] = mapped_column(primary_key=True, default=uid)
+    name: Mapped[str] = mapped_column(String(120))
+    email: Mapped[str | None] = mapped_column(String(254), unique=True)
+    password: Mapped[str | None] = mapped_column(Text)
+
+
+class Login(Base):
+    __tablename__ = "sp_sessions"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    agency: Mapped[str] = mapped_column(ForeignKey("sp_agencies.id"))
+    expires: Mapped[datetime] = mapped_column(DateTime)
+
+
+class Project(Base):
+    __tablename__ = "sp_projects"
+    id: Mapped[str] = mapped_column(primary_key=True, default=uid)
+    owner: Mapped[str] = mapped_column(ForeignKey("sp_agencies.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    client: Mapped[str] = mapped_column(String(120))
+    email: Mapped[str] = mapped_column(String(254))
+    agreement: Mapped[str] = mapped_column(Text, default="")
+    new_request: Mapped[str] = mapped_column(Text, default="")
+
+
+class Change(Base):
+    __tablename__ = "sp_changes"
+    id: Mapped[str] = mapped_column(primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("sp_projects.id"), index=True)
+    agreement: Mapped[str] = mapped_column(Text)
+    new_request: Mapped[str] = mapped_column(Text)
+    created: Mapped[datetime] = mapped_column(DateTime, default=now)
+    lines: Mapped[list] = mapped_column(JSON)
+    label: Mapped[str] = mapped_column(String(120))
+    state: Mapped[str] = mapped_column(String(24), default="draft")
+    token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    expires: Mapped[datetime | None] = mapped_column(DateTime)
+    acceptance: Mapped[dict | None] = mapped_column(JSON)
+    attempt_id: Mapped[str | None] = mapped_column(String(32), unique=True)
+    customer: Mapped[str | None] = mapped_column(String(128))
+    invoice: Mapped[str | None] = mapped_column(String(128), unique=True)
+    item: Mapped[str | None] = mapped_column(String(128))
+    invoice_url: Mapped[str | None] = mapped_column(Text)
+    payment_state: Mapped[str] = mapped_column(String(24), default="unpaid")
+
+
+class Event(Base):
+    __tablename__ = "sp_stripe_events"
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    change_id: Mapped[str] = mapped_column(ForeignKey("sp_changes.id"))
+    kind: Mapped[str] = mapped_column(String(80))
+    created: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+database = os.getenv("DATABASE_URL", "sqlite:///scopepay-event.db")
+if database.startswith(("postgres://", "postgresql://")):
+    database = "postgresql+psycopg://" + database.split("://", 1)[1]
+engine = create_engine(database, pool_pre_ping=True, hide_parameters=True)
+Session = sessionmaker(engine, expire_on_commit=False)
