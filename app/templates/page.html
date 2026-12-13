@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>{{ {'landing':'ScopePay — Get paid for extra work','workspace':'Projects','project':'Project','change':'Scope review','buyer':'Review your quotation','receipt':'Deposit receipt','signup':'Create your workspace','login':'Sign in'}.get(page, 'ScopePay') }}{% if page != 'landing' %} · ScopePay{% endif %}</title>
-<link rel="stylesheet" href="/static/styles.css?v=login-studio-2">
+<link rel="stylesheet" href="/static/styles.css?v=login-studio-3">
 <script src="/static/ui.js" defer></script>
 </head>
 <body>
@@ -83,8 +83,8 @@
 <div class="login-layout">
 <section class="studio" aria-labelledby="studio-title">
   <p class="studio-label">Agency in India &nbsp; &rarr; &nbsp; Client in the US</p>
-  <h1 id="studio-title">When the scope grows,<br><em>get paid for it.</em></h1>
-  <p class="studio-intro">ScopePay checks new requests against your agreement, helps clients negotiate a package and collects a deposit through Stripe.</p>
+  <h1 id="studio-title">When scope grows, <em>get paid for it.</em></h1>
+  <p class="studio-intro">Review changes against the agreement, let clients chat with the negotiation agent, and collect a deposit through Stripe.</p>
   {% if demo %}
   <div class="studio-actions">
     <form action="/demo" method="post">{{ hidden() }}<button class="button" type="submit">Try a sample quote</button></form>
@@ -98,7 +98,7 @@
       <input type="radio" name="story" id="scope-step" checked>
       <label for="scope-step">Scope review</label>
       <input type="radio" name="story" id="budget-step">
-      <label for="budget-step">Negotiation</label>
+      <label for="budget-step">Negotiation agent</label>
       <input type="radio" name="story" id="pay-step">
       <label for="pay-step">Deposit</label>
       <section class="story-scope">
@@ -108,7 +108,7 @@
         <div>Three new services <b>$1,200</b></div>
       </section>
       <section class="story-budget">
-        <p>&ldquo;I have $900. Can we keep WhatsApp and the chatbot?&rdquo;</p>
+        <p>&ldquo;I have $900. Can we keep WhatsApp and the chatbot?&rdquo; The agent remembers your priorities and suggests an approved package.</p>
         <div>WhatsApp integration <b>$300</b></div>
         <div>AI chatbot <b>$500</b></div>
         <div>Multilingual support <strong>Deferred</strong></div>
