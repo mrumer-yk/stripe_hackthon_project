@@ -77,3 +77,13 @@ def test_existing_calendar_payment_cannot_cover_a_new_capability(monkeypatch):
     monkeypatch.setattr(review, "_run_openai", lambda *_: [item])
     rows, _ = review.review(fixture("Agreement.txt"), item.deliverable)
     assert rows[0]["decision"] == "review"
+
+def test_exact_demo_recovers_when_openai_returns_uncertain_rows(monkeypatch):
+    from app import review
+    agreement = (review.FIXTURES / "Agreement.txt").read_text(encoding="utf-8-sig")
+    requests = (review.FIXTURES / "Client-request.txt").read_text(encoding="utf-8-sig")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-api-key")
+    monkeypatch.setattr(review, "_run_openai", lambda *_: [])
+    lines, label = review.review(agreement, requests, sample=True)
+    assert sum(line["price"] for line in lines) == 120000
+    assert label.startswith("OpenAI responded")
