@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{{ {'landing':'ScopePay — Get paid for extra work','workspace':'Projects','project':'Project','change':'Scope review','buyer':'Review your quotation','receipt':'Deposit receipt','signup':'Create your workspace','login':'Sign in'}.get(page, 'ScopePay') }}{% if page != 'landing' %} · ScopePay{% endif %}</title>
+<link rel="stylesheet" href="/static/styles.css">
+<script src="/static/ui.js" defer></script>
+</head>
+<body>
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% macro tag(value) %}<span class="status status-{{ value }}">{{ {'extra':'Out of scope','included':'Included','previously_paid':'Previously paid','review':'Needs clarification','paid':'Deposit received','deposit_paid':'Deposit received','payment_pending':'Payment pending','pending':'Payment pending','failed':'Payment failed','voided':'Invoice voided','published':'Shared','accepted':'Accepted','declined':'Declined','draft':'Draft','reviewed':'In review','unpaid':'Unpaid'}.get(value, (value or 'draft')|replace('_',' ')|capitalize) }}</span>{% endmacro %}
+{% macro evidence(line) %}
+{% if line.excerpt or line.reason %}
+<details class="evidence">
+<summary>View evidence</summary>
+{% if line.excerpt %}<blockquote>{{ line.excerpt }}</blockquote>{% endif %}
+{% if line.source %}<p class="source">{{ line.source }}</p>{% endif %}
+{% if line.reason %}<p>{{ line.reason }}</p>{% endif %}
+</details>
+{% endif %}
+{% endmacro %}
+{% macro totals(item) %}
+<dl class="totals">
+<div><dt>Deposit due now</dt><dd>{{ item.deposit|money }}</dd></div>
+<div><dt>Balance due later</dt><dd>{{ item.balance|money }}</dd></div>
+</dl>
+{% endmacro %}
+{% set buyer_page = page in ['buyer','receipt'] %}
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <div class="shell nav">
+    <a class="logo" href="{{ '#' if buyer_page else '/' }}" aria-label="ScopePay"><span class="logo-icon" aria-hidden="true"><i></i><i></i><i></i></span>ScopePay<span class="logo-period">.</span></a>
+    {% if buyer_page %}<span class="nav-context">Client quotation · USD</span>
+    {% elif page in ['workspace','project','change'] %}
+    <nav aria-label="Workspace"><a href="/workspace">Projects</a><form action="/logout" method="post">{{ hidden() }}<button class="text-button" type="submit">Sign out</button></form></nav>
+    {% else %}
+    <nav aria-label="Account"><a href="/login">Log in</a><a class="button outline small" href="/signup">Create workspace</a></nav>
+    {% endif %}
+  </div>
+</header>
+<main id="content" class="{{ 'landing' if page == 'landing' else 'shell content' }}">
+{% if error %}<div class="shell alert" role="alert">{{ error }}</div>{% endif %}
+{% if page == 'landing' %}
+<section class="hero">
+  <div class="shell hero-grid">
+    <div class="hero-copy">
+      <p class="eyebrow"><span></span> Scope management for agencies</p>
+      <h1>Get paid for<br>the extra <em>work.</em></h1>
+      <p class="intro">Turn “one more thing” into an approved quote. Show what the agreement covers, let your client explore a budget, and collect a Stripe deposit before work begins.</p>
+      {% if demo %}<form action="/demo" method="post" data-busy="Opening workspace…">{{ hidden() }}<button class="button" type="submit">Try a sample project <span aria-hidden="true">↗</span></button></form>
+      <p class="helper">Synthetic project · No account required</p>{% else %}<a class="button" href="/signup">Create a workspace</a>{% endif %}
+    </div>
+    <figure class="quote-preview">
+      <div class="preview-top"><span>Cedar Studio</span><span>NW–104</span></div>
+      <div class="preview-body">
+        <p class="overline">Scope review</p><h2>Website enhancements</h2>
+        <div class="preview-items">
+          <div><span>Mobile layout fix</span>{{ tag('included') }}</div>
+          <div><span>Calendar integration</span>{{ tag('previously_paid') }}</div>
+          <div><span>WhatsApp integration</span><b>$300</b></div>
+          <div><span>AI chatbot</span><b>$500</b></div>
+          <div><span>Multilingual support</span><b>$400</b></div>
+        </div>
+        <div class="preview-total"><span>Additional scope</span><strong>$1,200</strong></div>
+      </div>
+    </figure>
+  </div>
+</section>
+<section class="shell feature-strip" aria-label="How ScopePay works">
+  <article><strong>Review with evidence</strong><p>Trace each decision to the original agreement.</p></article>
+  <article><strong>Agree on a budget</strong><p>Compare packages and see which services fit.</p></article>
+  <article><strong>Collect a deposit</strong><p>Send a Stripe invoice and track what remains.</p></article>
+</section>
+{% elif page in ['signup','login'] %}
+<section class="card auth">
+<p class="overline">Agency access</p>
+<h1>{{ 'Create your workspace' if page == 'signup' else 'Log in to ScopePay' }}</h1>
+<form method="post" action="/{{ page }}" class="stack" data-busy="{{ 'Creating workspace…' if page == 'signup' else 'Signing in…' }}">
+{{ hidden() }}
+{% if page == 'signup' %}<label>Agency name<input name="name" autocomplete="organization" maxlength="120" required></label>{% endif %}
+<label>Work email<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+<label>Password<input name="password" type="password" autocomplete="{{ 'new-password' if page == 'signup' else 'current-password' }}" {% if page == 'signup' %}minlength="12"{% endif %} maxlength="128" required></label>
+<button class="button" type="submit">{{ 'Create workspace' if page == 'signup' else 'Log in' }}</button>
+</form>
+<p class="helper">{{ 'Already have a workspace?' if page == 'signup' else 'New to ScopePay?' }} <a href="{{ '/login' if page == 'signup' else '/signup' }}">{{ 'Log in' if page == 'signup' else 'Create a workspace' }}</a></p>
+</section>
+{% elif page == 'workspace' %}
+<div class="heading"><div><p class="overline">Agency workspace</p><h1>Projects</h1><p>Review new work, share quotes, and track deposits.</p></div><a href="#new-project" class="button">New project <span aria-hidden="true">+</span></a></div>
+<div class="layout">
+<section class="card">
+<h2>Project history</h2>
+{% if projects %}
+<ul class="projects">
+{% for item in projects %}
+<li><div><a class="project-name" href="/projects/{{ item.id }}">{{ item.name }}</a><p>{{ item.client }}</p></div>
+<div class="project-status">{% if item.latest %}{{ tag(item.latest.payment_state if item.latest.payment_state in ['paid','failed','voided','pending','review'] else item.latest.state) }}
+{% if item.latest.payment_state == 'paid' %}<span>{{ item.latest.acceptance.deposit|money }} received</span>{% endif %}
+<a href="/changes/{{ item.latest.id }}">Open review →</a>{% else %}{{ tag('draft') }}{% endif %}</div></li>
+{% endfor %}
+</ul>
+{% else %}<p class="empty">Your projects will appear here. Create one to review a new client request.</p>{% endif %}
+</section>
+<aside class="card" id="new-project">
+<h2>New project</h2>
+<form method="post" action="/projects" class="stack">
+{{ hidden() }}
+<label>Project name<input name="name" maxlength="120" required placeholder="Website enhancements"></label>
+<label>Client name<input name="client" maxlength="120" required placeholder="Northwind Studio"></label>
+<label>Client email<input name="email" maxlength="254" type="email" required placeholder="buyer@example.com"></label>
+<button class="button" type="submit">Create project</button>
+</form>
+</aside>
+</div>
+{% elif page == 'project' %}
+<a class="back" href="/workspace">← All projects</a>
+<div class="heading"><div><p class="overline">{{ project.client }}</p><h1>{{ project.name }}</h1><p>Establish the baseline and compare it with the client's latest request.</p></div>{% if history %}<a class="button outline" href="/changes/{{ history[0].id }}">Open latest review</a>{% endif %}</div>
+<form action="/projects/{{ project.id }}/analyze" method="post" enctype="multipart/form-data" class="layout" data-busy="Reviewing request…">
+{{ hidden() }}
+<section class="card stack">
+<div><p class="overline">Original scope</p><h2>What was agreed?</h2></div>
+<label>Agreement text<textarea name="agreement" rows="10" maxlength="60000" placeholder="Paste the agreement or enter original deliverables and exclusions.">{{ project.agreement or '' }}</textarea></label>
+<label>Agreement PDF <span class="helper">Optional</span><input name="pdf" type="file" accept=".pdf,application/pdf"><span class="helper">Text-based PDF, up to 4 MB and 12 pages. Uploading a file uses it as the agreement source.</span></label>
+<label class="check"><input type="checkbox" name="confirmed" value="1" required><span>I confirm this reflects the agreed scope.</span></label>
+</section>
+<section class="card stack">
+<div><p class="overline">Change request</p><h2>What does the client want now?</h2></div>
+<label>New request<textarea name="new_request" rows="9" maxlength="12000" required placeholder="Paste the latest client message.">{{ project.new_request or '' }}</textarea></label>
+<button class="button" type="submit">Review changes <span aria-hidden="true">→</span></button>
+</section>
+</form>
+{% if history %}
+<section class="card line-top"><h2>Previous reviews</h2>
+<ul class="projects">{% for prior in history %}<li><a href="/changes/{{ prior.id }}">{{ prior.label }}</a>{{ tag(prior.state) }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% elif page == 'change' %}
+<a class="back" href="/projects/{{ project.id }}">← {{ project.name }}</a>
+<div class="heading"><div><p class="overline">{{ project.client }}</p><h1>Scope review</h1><p>{{ change.label }}</p></div>{{ tag(change.state) }}</div>
+{% set is_draft = change.state in ['draft','reviewed'] %}
+<form class="layout" method="post" action="/changes/{{ change.id }}/publish" data-review {% if is_draft %}data-busy="Publishing quote…"{% endif %}>
+{{ hidden() }}
+<section class="card">
+<h2>Requested work</h2>
+<div class="request-list">
+{% for line in change.lines %}
+<article class="request"><div class="request-top"><div><h3>{{ line.deliverable }}</h3>{{ tag(line.decision) }}</div>
+{% if line.decision == 'extra' and is_draft %}
+<label class="price-field">Price (USD)<input data-price name="price_{{ line.id }}" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" value="{{ '%.2f'|format(line.price / 100) if line.price else '' }}" required></label>
+{% elif line.decision != 'review' %}<strong>{{ line.price|money }}</strong>{% endif %}</div>
+{{ evidence(line) }}
+{% if line.decision == 'review' and is_draft %}
+<label class="check"><input type="checkbox" name="defer_{{ line.id }}" value="1"><span>Defer this item until clarified</span></label>
+<details class="evidence"><summary>Resolve using agreement evidence</summary>
+<div class="stack">
+<label>Decision<select name="decision_{{ line.id }}"><option value="">Choose a decision</option><option value="included">Included</option><option value="previously_paid">Previously paid</option><option value="extra">Extra</option></select></label>
+<label>Exact agreement excerpt<textarea name="excerpt_{{ line.id }}" rows="2" maxlength="500"></textarea></label>
+<label>Reason<input name="reason_{{ line.id }}" maxlength="300"></label>
+<label>Price for extra work (USD)<input name="price_{{ line.id }}" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?"></label>
+</div></details>
+{% endif %}
+</article>
+{% endfor %}
+</div>
+</section>
+<aside class="card sticky">
+<p class="overline">Quotation</p><h2>{{ 'Approve and share' if is_draft else 'Client offer' }}</h2>
+{% set priced = change.lines|selectattr('decision','equalto','extra')|sum(attribute='price') %}
+<div class="big-money" data-subtotal aria-live="polite">{{ priced|money }}</div>
+<p class="helper">Additional scope · USD</p>
+{% if is_draft %}<p>Review evidence and prices before publishing the client offer.</p><button class="button wide" type="submit">Approve and share</button>
+{% elif change.share_url %}
+<label>Client quotation link<input readonly value="{{ change.share_url }}" data-share></label>
+<div class="actions"><button type="button" class="button outline" data-copy>Copy link</button><a class="button" href="{{ change.share_url }}" target="_blank" rel="noopener noreferrer">Open client view</a></div>
+{% if change.acceptance %}<div class="line-top">{{ tag(change.payment_state or change.state) }}
+{% if change.payment_state == 'paid' %}
+<dl class="totals"><div><dt>Deposit received</dt><dd>{{ change.acceptance.deposit|money }}</dd></div><div><dt>Balance due later</dt><dd>{{ change.acceptance.balance|money }}</dd></div></dl>
+{% else %}{{ totals(change.acceptance) }}{% endif %}
+</div>{% endif %}
+{% endif %}
+</aside>
+</form>
+{% elif page in ['buyer','receipt'] %}
+{% set root = '/r/' ~ token %}
+{% set accepted = change.acceptance %}
+{% set payment = change.payment_state %}
+{% set paid = payment in ['paid','deposit_paid'] %}
+{% if page == 'receipt' %}
+<a href="{{ root }}" class="back">← Quotation</a>
+{% endif %}
+<div class="heading"><div><p class="overline">{{ agency.name if agency else project.client }} · USD</p><h1>{{ 'Deposit receipt' if page == 'receipt' else project.name }}</h1><p>{{ 'Check the deposit and remaining balance for your accepted scope.' if page == 'receipt' else 'Review the additional work and choose a package that fits your budget.' }}</p></div>{% if accepted or change.state == 'declined' %}{{ tag(payment if accepted and payment and payment != 'unpaid' else change.state) }}{% endif %}</div>
+{% if accepted %}
+<div class="layout">
+<section class="card">
+<h2>Accepted scope</h2>
+<ul class="simple-list">{% for line in change.lines if line.id in accepted.ids %}<li>{{ line.deliverable }}</li>{% else %}<li>No additional billable work</li>{% endfor %}</ul>
+<p class="helper">Accepted by {{ accepted.name }}</p>
+</section>
+<aside class="card sticky">
+<p class="overline">{{ 'Verified deposit' if paid else 'Accepted quotation' }}</p>
+<h2>{{ 'Deposit received' if paid else 'Payment summary' }}</h2>
+<div class="big-money">{{ (accepted.deposit if paid else accepted.total)|money }}</div>
+{% if paid %}<dl class="totals"><div><dt>Total accepted scope</dt><dd>{{ accepted.total|money }}</dd></div><div><dt>Deposit received</dt><dd>{{ accepted.deposit|money }}</dd></div><div><dt>Balance due later</dt><dd>{{ accepted.balance|money }}</dd></div></dl>
+{% else %}{{ totals(accepted) }}{% endif %}
+{% if paid and change.invoice %}<p class="helper reference">Stripe invoice {{ change.invoice }}</p>{% endif %}
+{% if accepted.deposit == 0 %}<p>No deposit is required for this quote.</p>
+{% elif paid %}
+{% if page == 'receipt' %}<button class="button outline" type="button" data-print>Print receipt</button>{% else %}<a class="button" href="{{ root }}/receipt">View receipt</a>{% endif %}
+{% elif payment in ['voided','review'] %}<p role="status">This invoice needs the agency’s attention.</p>
+{% else %}
+{% if change.invoice_url %}<a class="button wide" href="{{ change.invoice_url }}" target="_blank" rel="noopener noreferrer">Pay {{ accepted.deposit|money }} on Stripe ↗</a>
+{% else %}<form action="{{ root }}/pay" method="post" target="_blank" rel="noopener noreferrer">{{ hidden() }}<button class="button wide" type="submit">Pay {{ accepted.deposit|money }} on Stripe ↗</button></form>{% endif %}
+{% if page == 'receipt' %}<p class="helper" data-poll="{{ '/api/r/' ~ token ~ '/status' }}" role="status">Waiting for Stripe confirmation.</p><a class="button outline" href="{{ root }}/receipt">Check payment</a>
+{% else %}<a class="back line-top" href="{{ root }}/receipt">Check payment status →</a>{% endif %}
+{% endif %}
+</aside>
+</div>
+{% elif change.state == 'declined' %}
+<section class="card"><h2>Quotation declined</h2><p>No deposit is due.</p></section>
+{% elif page == 'receipt' %}
+<section class="card"><h2>No accepted package yet</h2><a href="{{ root }}">Return to the quotation</a></section>
+{% else %}
+<div class="layout buyer-layout">
+<section class="card">
+<h2>Scope breakdown</h2>
+<div class="request-list">
+{% for line in change.lines if line.decision not in ['review','deferred'] %}
+<article class="request"><div class="request-top"><div><h3>{{ line.deliverable }}</h3>{{ tag(line.decision) }}</div><strong>{{ line.price|money }}</strong></div>{{ evidence(line) }}</article>
+{% endfor %}
+</div>
+</section>
+<aside class="card negotiate">
+<p class="overline">Budget negotiation</p><h2>Build your package</h2>
+<form action="{{ root }}/options#packages" method="post" class="stack" data-busy="Calculating packages…">
+{{ hidden() }}
+<label>Total budget (USD)<input name="budget" value="{{ budget if budget is defined and budget is not none else '' }}" inputmode="decimal" placeholder="900.00" required></label>
+<fieldset><legend>Must-have items <span class="helper">Optional</span></legend>
+{% for line in change.lines if line.decision == 'extra' %}
+<label class="check"><input type="checkbox" name="required" value="{{ line.id }}" {% if required and line.id in required %}checked{% endif %}><span>{{ line.deliverable }}</span></label>
+{% endfor %}
+</fieldset>
+<button class="button outline" type="submit">Compare packages</button>
+</form>
+{% if options %}
+<form id="packages" action="{{ root }}/accept" method="post" class="stack line-top" data-busy="Accepting package…">
+{{ hidden() }}
+{% if budget is defined and budget is not none and budget != '' %}<input type="hidden" name="budget" value="{{ budget }}">{% endif %}
+{% for id in required|default([],true) %}<input name="required" type="hidden" value="{{ id }}">{% endfor %}
+<fieldset class="packages"><legend>Choose a package</legend>
+{% for key, offer in options.items() %}
+<label class="package"><input type="radio" name="choice" value="{{ key }}" required>
+<span class="package-details"><span class="package-title">{{ 'Keep everything' if key == 'full' else 'Stay within budget' }}</span>
+<strong class="package-total">{{ offer.total|money }}</strong>
+{% if offer.over %}<span class="over-budget">{{ offer.over|money }} over budget</span>{% endif %}
+{% if offer.discount %}<span class="helper">{{ offer.discount|money }} off approved list price</span>{% endif %}
+{% if key == 'smaller' %}
+<span class="helper">Deferred: {{ change.lines|selectattr('decision','equalto','extra')|rejectattr('id','in',offer.ids)|map(attribute='deliverable')|join(', ') }}</span>
+{% endif %}
+<span class="totals"><span class="package-row">Deposit due now <b>{{ offer.deposit|money }}</b></span><span class="package-row">Balance due later <b>{{ offer.balance|money }}</b></span></span></span></label>
+{% endfor %}
+</fieldset>
+<label>Your name<input name="name" autocomplete="name" required maxlength="120"></label>
+<label>Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label>
+<label class="check"><input name="agree" type="checkbox" value="1" required><span>I accept the services and payment terms for my selected package.</span></label>
+<button class="button" type="submit">Accept selected package</button>
+</form>
+{% endif %}
+<form action="{{ root }}/decline" method="post" class="line-top">{{ hidden() }}<button class="text-button" type="submit">Decline quotation</button></form>
+</aside>
+</div>
+{% endif %}
+{% else %}
+<section class="card"><h1>Unable to open this page</h1><a href="/">Back to ScopePay</a></section>
+{% endif %}
+</main>
+<footer class="shell footer"><span>ScopePay</span><span>Scope, agreement, deposit.</span></footer>
+</body>
+</html>
