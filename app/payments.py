@@ -13,6 +13,14 @@ import httpx
 STRIPE_VERSION = "2026-11-18.endive"
 DEFAULT_ACCOUNT = "acct_1UkzcDSWpiWQnRzI"
 SIGNATURE_TOLERANCE_SECONDS = 300
+SYNTHETIC_BILLING = {
+    "name": "Northwind Demo Buyer",
+    "address[line1]": "100 Demo Avenue",
+    "address[city]": "New York",
+    "address[state]": "NY",
+    "address[postal_code]": "10001",
+    "address[country]": "US",
+}
 
 
 class PaymentError(RuntimeError):
@@ -99,12 +107,13 @@ def create_invoice(*, attempt, email, deposit, title, checkpoint):
     metadata = _metadata(attempt)
     prefix = f"scopepay:{attempt['id']}"
     customer_id = attempt.get("customer")
+    reused_customer = bool(customer_id)
     if not customer_id:
         # Never pass a buyer-provided deliverable email to the sandbox. ScopePay sends no invoices by email.
         synthetic_address = f"buyer+{attempt['id']}@example.com"
         customer = _request(
-            "POST", "customers", data={"email": synthetic_address},
-            idempotency_key=f"{prefix}:customer",
+            "POST", "customers", data={"email": synthetic_address, **SYNTHETIC_BILLING},
+            idempotency_key=f"{prefix}:customer:export-v1",
         )
         if customer.get("livemode") is not False or not customer.get("id"):
             raise PaymentError("Stripe returned an unexpected customer.")
@@ -137,13 +146,18 @@ def create_invoice(*, attempt, email, deposit, title, checkpoint):
         # Confirm ownership using the eventual deposit amount before attaching the line.
         if not invoice_matches(dict(invoice, amount_due=deposit), attempt):
             raise PaymentError("Stripe invoice does not match the accepted quotation.")
+        if reused_customer and not (invoice.get("customer_name") and invoice.get("customer_address")):
+            customer = _request("POST", f"customers/{customer_id}", data=SYNTHETIC_BILLING,
+                                idempotency_key=f"{prefix}:customer-address")
+            if customer.get("id") != customer_id or customer.get("livemode") is not False:
+                raise PaymentError("Stripe returned an unexpected customer update.")
         existing_lines = invoice.get("lines", {}).get("data", [])
         if not existing_lines:
             item = _request(
                 "POST", "invoiceitems",
                 data={
                     "invoice": invoice_id, "customer": customer_id, "amount": deposit,
-                    "currency": "usd", "discountable": "false", "description": f"Deposit · {title[:180]}",
+                    "currency": "usd", "discountable": "false", "description": "Deposit for website development services",
                 },
                 idempotency_key=f"{prefix}:item",
             )
@@ -155,7 +169,7 @@ def create_invoice(*, attempt, email, deposit, title, checkpoint):
             raise PaymentError("Stripe invoice totals do not match the approved deposit.")
         invoice = _request(
             "POST", f"invoices/{invoice_id}/finalize", data={"auto_advance": "false"},
-            idempotency_key=f"{prefix}:finalize",
+            idempotency_key=f"{prefix}:finalize:export-v1",
         )
 
     if not invoice_matches(invoice, attempt) or not _valid_deposit_line(invoice, deposit):
