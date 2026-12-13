@@ -181,3 +181,66 @@ def test_manual_resolution_requires_verbatim_evidence():
     with main.Session() as db:
         row = db.get(main.Change, change_id).lines[0]
         assert row["price"] == 25000 and row["original_decision"] == "review"
+
+
+def test_buyer_chat_is_read_only(monkeypatch):
+    from app import buyer_chat
+    _, change_id, token, _ = sample()
+    offer = main.buyer(request(), token)
+    assert b"Ask about this quote" in offer.body
+
+    def match(question, visible):
+        assert all("id" not in line for line in visible)
+        indices = [index for index, line in enumerate(visible, 1)
+                   if "WhatsApp" in line["deliverable"] and "WhatsApp" in question]
+        return buyer_chat.QuoteMatch(line_numbers=indices)
+
+    monkeypatch.setattr(buyer_chat, "_match_lines", match)
+    monkeypatch.setattr(main.payments, "create_invoice", lambda **_: pytest.fail("Chat called Stripe"))
+
+    def ask(question, budget=""):
+        return run(main.buyer_chat(request(fields={"csrf": csrf(offer), "question": question,
+                                                  "budget": budget}), token))["answer"]
+
+    explanation = ask("Why does WhatsApp cost $300?")
+    assert "$300.00" in explanation
+    assert "Approved evidence:" in explanation
+    with main.Session() as db:
+        whatsapp = next(line for line in db.get(main.Change, change_id).lines
+                        if "WhatsApp" in line["deliverable"])
+        assert whatsapp["excerpt"] in explanation
+    assert "does not contain enough information" in ask("Why does Google login cost $300?")
+    affordable = ask("What can I get for $700?")
+    assert all(word in affordable for word in ("WhatsApp", "multilingual", "$700.00", "$210.00"))
+    assert "No approved package fits" in ask("What can I get for $100?")
+    assert "What is your total budget" in ask("Can you reduce the price?")
+    reduction = ask("Can you reduce the price?", "1100")
+    assert "requires agency approval" in reduction and "$1,100.00" in reduction
+    assert "$900.00" in reduction and "$1,080.00" not in reduction
+
+    with pytest.raises(main.HTTPException) as denied:
+        run(main.buyer_chat(request(fields={"csrf": "invalid", "question": "Hello"}), token))
+    assert denied.value.status_code == 403
+    with main.Session() as db:
+        change = db.get(main.Change, change_id)
+        assert change.state == "published" and change.acceptance is None and change.invoice is None
+        assert sorted(line["price"] for line in change.lines if line["decision"] == "extra") == [30000, 40000, 50000]
+
+    terms = {"csrf": csrf(offer), "choice": "smaller", "budget": "700", "agree": "on",
+             "name": "Maya", "email": "buyer@example.com"}
+    assert run(main.accept(request(fields=terms), token)).status_code == 303
+    assert main.status(token)["deposit"] == 21000
+    assert main.status(token)["balance"] == 70000
+    with main.Session() as db:
+        assert db.get(main.Change, change_id).acceptance["balance"] == 49000
+
+
+def test_chat_uses_only_existing_demo_packages():
+    from app.buyer_chat import answer
+    lines = [
+        {"id": "analytics", "deliverable": "Analytics", "decision": "extra", "price": 60000},
+        {"id": "login", "deliverable": "Google login", "decision": "extra", "price": 30000},
+        {"id": "theme", "deliverable": "Dark mode", "decision": "extra", "price": 18000},
+    ]
+    assert "Google login, Dark mode for $480.00" in answer("What can I get for $700?", lines, "", ())
+    assert "Analytics for $600.00" in answer("Can you reduce the price to $700?", lines, "", ("analytics",))
