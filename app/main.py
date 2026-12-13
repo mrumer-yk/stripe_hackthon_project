@@ -357,6 +357,39 @@ async def save_setup(request: Request):
         return destination("/workspace")
 
 
+@app.post("/demo/agency")
+async def start_agency_demo(request: Request):
+    throttle(request, "demo", 15)
+    await form(request)
+    if not DEMO:
+        raise HTTPException(404, "Sample workspace is disabled.")
+    with Session() as db:
+        agency = Agency(name="Bengaluru Studio")
+        db.add(agency)
+        db.flush()
+        project = Project(owner=agency.id, name="US storefront", client="US Demo Client",
+                          email="buyer@example.com")
+        db.add(project)
+        db.flush()
+        db.add(AgreementInterview(
+            project_id=project.id,
+            brief="We're building a USD 5,000 e-commerce website for a US client.",
+            label="Synthetic project. Confirm or edit the sample answers.",
+            suggestions={
+                "deliverables": "E-commerce website with catalogue and checkout",
+                "exclusions": "English only at launch",
+                "responsibilities": "Client supplies product images",
+                "milestones": "Prototype then launch",
+                "revisions": "Two rounds of revisions",
+                "acceptance": "A test order completes successfully",
+                "currency": "USD",
+                "payments": "USD 5,000 payable on completion",
+                "extra_work": "Extra work requires a separate written quote and approval",
+            },
+        ))
+        return sign_in(db, agency, f"/projects/{project.id}/agreement", request)
+
+
 @app.get("/workspace")
 def workspace(request: Request):
     with Session() as db:
@@ -405,7 +438,7 @@ def agreement_editor(request, db, project, agency, interview=None, error=None, c
 def agreement_setup(request: Request, project_id: str):
     with Session() as db:
         project, agency = own_project(request, db, project_id)
-        if agency.email is None:
+        if agency.email is None and (not DEMO or not db.get(AgreementInterview, project.id)):
             raise HTTPException(403, "Create an agency workspace to build an agreement.")
         return agreement_editor(request, db, project, agency, db.get(AgreementInterview, project.id))
 
@@ -418,7 +451,7 @@ async def save_agreement(request: Request, project_id: str):
         raise HTTPException(422, "Choose an agreement action.")
     with Session() as db:
         project, agency = own_project(request, db, project_id)
-        if agency.email is None:
+        if agency.email is None and (not DEMO or not db.get(AgreementInterview, project.id)):
             raise HTTPException(403, "Create an agency workspace to build an agreement.")
         if action == "brief":
             brief = field(data, "brief", 4000)
@@ -499,7 +532,8 @@ async def accept_agreement(request: Request, version_id: str, signature: str):
 def project_page(request: Request, project_id: str):
     with Session() as db:
         project, agency = own_project(request, db, project_id)
-        return page(request, "project", project=project, agency=agency, history=project_changes(db, project.id), baseline=accepted_agreement(db, project.id))
+        return page(request, "project", project=project, agency=agency, history=project_changes(db, project.id), baseline=accepted_agreement(db, project.id),
+                    has_interview=db.get(AgreementInterview, project.id) is not None)
 
 
 @app.post("/projects/{project_id}/analyze")
@@ -519,12 +553,13 @@ async def analyze(request: Request, project_id: str):
             if not agreement or (not baseline and not data.get("confirmed")):
                 raise ValueError("Provide the original agreement and confirm it reflects the agreed scope.")
             sample = is_sample_agreement(agreement) and is_sample_requests(new_request)
-            if agency.email is None and not sample:
+            if agency.email is None and not sample and not (DEMO and baseline):
                 raise ValueError("The guest workspace accepts only the provided synthetic demo agreement and requests.")
             lines, label = await run_in_threadpool(lambda: review(agreement, new_request, sample=sample))
         except ValueError as error:
             return page(request, "project", 422, error=str(error), project=project, agency=agency,
-                        history=project_changes(db, project.id), baseline=accepted_agreement(db, project.id))
+                        history=project_changes(db, project.id), baseline=accepted_agreement(db, project.id),
+                    has_interview=db.get(AgreementInterview, project.id) is not None)
         change = Change(project_id=project.id, agreement=agreement, new_request=new_request, lines=lines, label=label)
         db.add(change)
         db.commit()

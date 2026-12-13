@@ -387,3 +387,21 @@ def test_agreement_interview_to_buyer_quote(monkeypatch):
         "csrf": csrf(quote), "choice": "full", "agree": "1", "name": "US Buyer", "email": "buyer@example.com",
     }), quote_token)).status_code == 303
     assert main.status(quote_token)["deposit"] == 12000
+
+
+def test_login_agency_demo_opens_an_isolated_interview():
+    login = main.login(request())
+    assert b"Try the agency demo" in login.body
+    start = run(main.start_agency_demo(request(fields={"csrf": csrf(login)})))
+    assert start.headers["location"].endswith("/agreement")
+    cookie = cookie_for(start)
+    project_id = start.headers["location"].split("/")[-2]
+    editor = main.agreement_setup(request(cookie), project_id)
+    assert b"English only at launch" in editor.body
+    assert run(main.save_agreement(request(cookie, {
+        "csrf": csrf(editor), "action": "answers", "exclusions": "English only at launch",
+    }), project_id)).status_code == 303
+    another = run(main.start_agency_demo(request(fields={"csrf": csrf(login)})))
+    with pytest.raises(main.HTTPException) as denied:
+        main.agreement_setup(request(cookie_for(another)), project_id)
+    assert denied.value.status_code == 404

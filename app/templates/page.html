@@ -86,6 +86,13 @@
 </form>
 <p class="helper">{{ 'Already have a workspace?' if page == 'signup' else 'New to ScopePay?' }} <a href="{{ '/login' if page == 'signup' else '/signup' }}">{{ 'Log in' if page == 'signup' else 'Create a workspace' }}</a></p>
 </section>
+{% if page == 'login' and demo %}
+<section class="card line-top">
+<h2>Agency demo</h2>
+<p>Try creating and sharing a Statement of Work using a synthetic project.</p>
+<form action="/demo/agency" method="post">{{ hidden() }}<button class="button outline" type="submit">Try the agency demo</button></form>
+</section>
+{% endif %}
 {% elif page == 'setup' %}
 <section class="card">
 <h1>Agency settings</h1>
@@ -207,7 +214,7 @@
 {% elif page == 'project' %}
 <a class="back" href="/workspace">← All projects</a>
 <div class="heading"><div><p class="overline">{{ project.client }}</p><h1>{{ project.name }}</h1><p>Establish the baseline and compare it with the client's latest request.</p></div>{% if history %}<a class="button outline" href="/changes/{{ history[0].id }}">Open latest review</a>{% endif %}</div>
-{% if agency.email %}<p><a href="/projects/{{ project.id }}/agreement">Create or manage agreement with AI</a></p>{% endif %}
+{% if agency.email or has_interview %}<p><a href="/projects/{{ project.id }}/agreement">Create or manage agreement with AI</a></p>{% endif %}
 <form action="/projects/{{ project.id }}/analyze" method="post" enctype="multipart/form-data" class="layout" data-busy="Reviewing request…">
 {{ hidden() }}
 <section class="card stack">
