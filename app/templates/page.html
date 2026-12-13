@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>{{ {'landing':'ScopePay — Get paid for extra work','workspace':'Projects','project':'Project','change':'Scope review','buyer':'Review your quotation','receipt':'Deposit receipt','signup':'Create your workspace','login':'Sign in'}.get(page, 'ScopePay') }}{% if page != 'landing' %} · ScopePay{% endif %}</title>
-<link rel="stylesheet" href="/static/styles.css?v=login-studio-3">
+<link rel="stylesheet" href="/static/styles.css?v=login-explore-4">
 <script src="/static/ui.js" defer></script>
 </head>
 <body>
@@ -137,8 +137,8 @@
 </section>
 {% if page == 'login' %}
 </div>
-<details class="card line-top" id="explore-features">
-  <summary class="button outline">Explore features</summary>
+<details class="feature-disclosure" id="explore-features">
+  <summary><span class="feature-symbol" aria-hidden="true"></span>Explore features</summary>
   <section class="stack line-top" aria-labelledby="feature-value-title">
     <h2 id="feature-value-title">From a change request to a verified deposit</h2>
     <p>A standard payment link lets a buyer pay a price you already agreed on. ScopePay helps both sides agree on the work and price first, then sends the buyer to Stripe for payment.</p>
