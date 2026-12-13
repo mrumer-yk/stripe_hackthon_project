@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>{{ {'landing':'ScopePay — Get paid for extra work','workspace':'Projects','project':'Project','change':'Scope review','buyer':'Review your quotation','receipt':'Deposit receipt','signup':'Create your workspace','login':'Sign in'}.get(page, 'ScopePay') }}{% if page != 'landing' %} · ScopePay{% endif %}</title>
-<link rel="stylesheet" href="/static/styles.css?v=login-explore-4">
+<link rel="stylesheet" href="/static/styles.css?v=login-explore-5">
 <script src="/static/ui.js" defer></script>
 </head>
 <body>
@@ -139,16 +139,38 @@
 </div>
 <details class="feature-disclosure" id="explore-features">
   <summary><span class="feature-symbol" aria-hidden="true"></span>Explore features</summary>
-  <section class="stack line-top" aria-labelledby="feature-value-title">
-    <h2 id="feature-value-title">From a change request to a verified deposit</h2>
-    <p>A standard payment link lets a buyer pay a price you already agreed on. ScopePay helps both sides agree on the work and price first, then sends the buyer to Stripe for payment.</p>
-    <div class="feature-strip">
-      <article><h3>Agree on scope</h3><p>Draft a Statement of Work with AI or bring your own agreement. The client accepts an exact version, so future changes have a shared baseline.</p></article>
-      <article><h3>Explain what costs extra</h3><p>AI compares new requests with the agreed scope and cites the relevant evidence. The agency reviews the findings, edits prices, and approves the quote.</p></article>
-      <article><h3>Find a package that fits</h3><p>The buyer chats with a negotiation agent about budget and must-haves. It suggests approved packages and shows what is deferred. The agency controls discounts and counteroffers.</p></article>
-      <article><h3>Collect and track the deposit</h3><p>The buyer explicitly accepts the package and opens a Stripe-hosted invoice. A signed webhook updates the receipt and remaining balance after verification.</p></article>
+  <section class="feature-tour" aria-labelledby="feature-value-title">
+    <h2 id="feature-value-title">How do you put a price on “one more thing”?</h2>
+    <p>A payment link collects an agreed amount. ScopePay helps you and your client decide what counts as extra work, what it costs and what to do first.</p>
+    <ol class="tour-steps">
+      <li>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 3H5v18h14V8l-5-5v5h5M9 12h6m-6 4h4"/></svg>
+        <h3>Agree on scope</h3>
+        <p>Draft a Statement of Work with AI or use your own. The version your client accepts becomes the reference for future requests.</p>
+      </li>
+      <li>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10l2 2 4-4"/></svg>
+        <h3>Price the extras</h3>
+        <p>AI checks each request and quotes the relevant agreement text. Your agency reviews the evidence and approves each price.</p>
+      </li>
+      <li>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v9q0 2-2 2h-9l-6 4v-4q-2 0-2-2V6q0-2 3-2ZM7 9h9m-9 4h5"/></svg>
+        <h3>Find a package</h3>
+        <p>Clients ask the negotiation agent what fits their budget. It suggests approved packages. Your agency decides on discounts and counteroffers.</p>
+      </li>
+      <li>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20m-12 5 2 2 4-4"/></svg>
+        <h3>Collect the deposit</h3>
+        <p>The client accepts a package and pays through a Stripe invoice. Once Stripe confirms payment, both sides see the receipt and balance.</p>
+      </li>
+    </ol>
+    <div class="tour-example">
+      <div><small>Northwind Website</small><strong>Sample payment in USD</strong></div>
+      <div><small>Approved quote</small><strong>$1,080</strong></div>
+      <div><small>30% deposit paid</small><strong>$324</strong></div>
+      <div><small>Balance due</small><strong>$756</strong></div>
     </div>
-    <p>Agencies can set billing defaults and track project history, quotes, and deposit status in their workspace.</p>
+    <p><b>Agency workspace</b> &middot; Set billing defaults and track project history, quotes and deposits in one place.</p>
   </section>
 </details>
 {% endif %}
