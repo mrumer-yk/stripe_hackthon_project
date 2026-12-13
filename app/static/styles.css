@@ -57,6 +57,9 @@ button:disabled { cursor: progress; opacity: .7; }
 .eyebrow span { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 4px #e6dffd; }
 .intro { margin-block: 1.25rem 1.45rem; color: var(--muted); font-size: 1.1rem; max-width: 37ch; }
 .helper { color: var(--muted); font-size: .88rem; font-weight: 450; display: block; }
+.hero-actions { display: flex; align-items: stretch; gap: 12px; }
+.hero-actions form { display: flex; min-width: 0; }
+.hero-actions .button { width: 100%; min-height: 48px; text-align: center; }
 .hero .helper { margin-top: .65rem; }
 .quote-preview { border: 1px solid #ccc4ef; border-radius: 1rem; overflow: hidden; background: var(--white); box-shadow: var(--shadow); transform: rotate(2deg); }
 .preview-top { display: flex; justify-content: space-between; padding: .8rem 1.35rem; background: #252148; color: white; font-size: .86rem; font-weight: 700; }
@@ -136,6 +139,7 @@ legend .helper { display: inline; margin-left: .3rem; }
 .footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; border-top: 1px solid var(--line); padding-block: 1rem; color: var(--muted); font-size: .86rem; }
 .footer span:first-child { font-weight: 750; }
 @media (max-width: 730px) {
+  .hero-actions { flex-direction: column; }
   .shell { width: calc(100% - 1.7rem); }
   .hero-grid, .layout { grid-template-columns: minmax(0, 1fr); }
   .hero-grid { gap: 2rem; }

@@ -49,9 +49,12 @@
       <p class="eyebrow"><span></span> Scope management for agencies</p>
       <h1>Get paid for<br>the extra <em>work.</em></h1>
       <p class="intro">Turn “one more thing” into an approved quote. Show what the agreement covers, let your client explore a budget, and collect a Stripe deposit before work begins.</p>
-      {% if demo %}<form action="/demo" method="post" data-busy="Opening workspace…">{{ hidden() }}<button class="button" type="submit">Try a sample project <span aria-hidden="true">↗</span></button></form>
-      <form action="/demo/agency" method="post" data-busy="Opening agency workflow.">{{ hidden() }}<button class="button outline" type="submit">Try the agency workflow</button></form>
-      <p class="helper">Start with AI agreement creation or jump straight into a sample scope review. Both demos use synthetic data and require no account.</p>{% else %}<a class="button" href="/signup">Create a workspace</a>{% endif %}
+      {% if demo %}
+      <div class="hero-actions">
+        <form action="/demo" method="post" data-busy="Opening sample quote.">{{ hidden() }}<button class="button" type="submit">Try a sample quote</button></form>
+        <form action="/demo/agency" method="post" data-busy="Opening agreement interview.">{{ hidden() }}<button class="button outline" type="submit">Draft an agreement with AI</button></form>
+      </div>
+      <p class="helper">Both demos use sample data. No account needed.</p>{% else %}<a class="button" href="/signup">Create a workspace</a>{% endif %}
     </div>
     <figure class="quote-preview">
       <div class="preview-top"><span>Cedar Studio</span><span>NW–104</span></div>
@@ -143,7 +146,7 @@
 <section class="card stack">
 <form method="post" class="stack" data-busy="Reading project brief.">
 {{ hidden() }}
-<label>Describe the project<textarea name="brief" rows="4" maxlength="4000" required>{{ interview.brief if interview else '' }}</textarea></label>
+<label>Describe the project<textarea name="brief" rows="4" maxlength="4000" required{% if interview and not interview.answers and not interview.draft %} autofocus{% endif %}>{{ interview.brief if interview else '' }}</textarea></label>
 <input type="hidden" name="action" value="brief">
 <button class="button" type="submit">Start or update interview</button>
 </form>
