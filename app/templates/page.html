@@ -50,7 +50,8 @@
       <h1>Get paid for<br>the extra <em>work.</em></h1>
       <p class="intro">Turn “one more thing” into an approved quote. Show what the agreement covers, let your client explore a budget, and collect a Stripe deposit before work begins.</p>
       {% if demo %}<form action="/demo" method="post" data-busy="Opening workspace…">{{ hidden() }}<button class="button" type="submit">Try a sample project <span aria-hidden="true">↗</span></button></form>
-      <p class="helper">Synthetic project · No account required</p>{% else %}<a class="button" href="/signup">Create a workspace</a>{% endif %}
+      <form action="/demo/agency" method="post" data-busy="Opening agency workflow.">{{ hidden() }}<button class="button outline" type="submit">Try the agency workflow</button></form>
+      <p class="helper">Start with AI agreement creation or jump straight into a sample scope review. Both demos use synthetic data and require no account.</p>{% else %}<a class="button" href="/signup">Create a workspace</a>{% endif %}
     </div>
     <figure class="quote-preview">
       <div class="preview-top"><span>Cedar Studio</span><span>NW–104</span></div>
