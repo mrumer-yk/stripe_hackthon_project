@@ -156,3 +156,4 @@ legend .helper { display: inline; margin-left: .3rem; }
 
 .quote-chat-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
 .quote-chat-answer:not(:empty) { margin-top: 1rem; }
+.agreement-text { white-space: pre-wrap; overflow-wrap: anywhere; }

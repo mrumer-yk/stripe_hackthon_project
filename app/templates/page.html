@@ -33,8 +33,8 @@
   <div class="shell nav">
     <a class="logo" href="{{ '#' if buyer_page else '/' }}" aria-label="ScopePay"><span class="logo-icon" aria-hidden="true"><i></i><i></i><i></i></span>ScopePay<span class="logo-period">.</span></a>
     {% if buyer_page %}<span class="nav-context">Client quotation · USD</span>
-    {% elif page in ['workspace','project','change'] %}
-    <nav aria-label="Workspace"><a href="/workspace">Projects</a><form action="/logout" method="post">{{ hidden() }}<button class="text-button" type="submit">Sign out</button></form></nav>
+    {% elif page in ['workspace','project','change','setup','agreement_setup'] %}
+    <nav aria-label="Workspace"><a href="/workspace">Projects</a>{% if agency.email %}<a href="/setup">Agency settings</a>{% endif %}<form action="/logout" method="post">{{ hidden() }}<button class="text-button" type="submit">Sign out</button></form></nav>
     {% else %}
     <nav aria-label="Account"><a href="/login">Log in</a><a class="button outline small" href="/signup">Create workspace</a></nav>
     {% endif %}
@@ -86,6 +86,20 @@
 </form>
 <p class="helper">{{ 'Already have a workspace?' if page == 'signup' else 'New to ScopePay?' }} <a href="{{ '/login' if page == 'signup' else '/signup' }}">{{ 'Log in' if page == 'signup' else 'Create a workspace' }}</a></p>
 </section>
+{% elif page == 'setup' %}
+<section class="card">
+<h1>Agency settings</h1>
+<form action="/setup" method="post" class="stack">
+{{ hidden() }}
+<label>Agency name<input name="name" value="{{ values.name }}" maxlength="120" required></label>
+<label>Billing currency<input value="USD" readonly></label>
+<label>Hourly rate (USD, optional)<input name="hourly_rate" value="{{ values.hourly_rate }}" inputmode="decimal" maxlength="15"></label>
+<p class="helper">Your rate is a reference when pricing work. You approve each quote price.</p>
+<label>Default deposit (%)<input name="deposit" type="number" value="{{ values.deposit }}" min="0" max="100" step="0.01" required></label>
+<p class="helper">This deposit percentage applies when you publish a new quote.</p>
+<button class="button" type="submit">Save agency settings</button>
+</form>
+</section>
 {% elif page == 'workspace' %}
 <div class="heading"><div><p class="overline">Agency workspace</p><h1>Projects</h1><p>Review new work, share quotes, and track deposits.</p></div><a href="#new-project" class="button">New project <span aria-hidden="true">+</span></a></div>
 <div class="layout">
@@ -110,19 +124,99 @@
 <label>Client name<input name="client" maxlength="120" required placeholder="Northwind Studio"></label>
 <label>Client email<input name="email" maxlength="254" type="email" required placeholder="buyer@example.com"></label>
 <button class="button" type="submit">Create project</button>
+{% if agency.email %}<button class="button outline" type="submit" name="create_agreement" value="1">Create agreement with AI</button>{% endif %}
 </form>
 </aside>
 </div>
+{% elif page == 'agreement_setup' %}
+<a class="back" href="/projects/{{ project.id }}">Back to project</a>
+<div class="heading"><div><p class="overline">{{ project.name }}</p><h1>Create agreement with AI</h1></div></div>
+<div class="layout">
+<section class="card stack">
+<form method="post" class="stack" data-busy="Reading project brief.">
+{{ hidden() }}
+<label>Describe the project<textarea name="brief" rows="4" maxlength="4000" required>{{ interview.brief if interview else '' }}</textarea></label>
+<input type="hidden" name="action" value="brief">
+<button class="button" type="submit">Start or update interview</button>
+</form>
+{% if interview %}
+<p role="status">{{ interview.label }}</p>
+<form method="post" class="stack">
+{{ hidden() }}
+<h2>Scope interview</h2>
+{% set answers = interview.answers %}
+{% set tracker = namespace(shown=0) %}
+{% for topic, question in topics.items() %}
+{% if not answers.get(topic) and tracker.shown < 3 %}
+{% set tracker.shown = tracker.shown + 1 %}
+<label>{{ question }} <span class="helper">Needs review</span><textarea name="{{ topic }}" maxlength="4000" rows="2">{{ interview.suggestions.get(topic, '') }}</textarea></label>
+{% elif answers.get(topic) %}
+<details><summary>{{ topic|replace('_', ' ')|capitalize }}</summary>
+<label>{{ question }}<textarea name="{{ topic }}" maxlength="4000" rows="2">{{ answers[topic] }}</textarea></label>
+</details>
+{% endif %}
+{% endfor %}
+<div class="stack">
+<button class="button outline" type="submit" name="action" value="answers">Save answers and continue</button>
+<button class="button" type="submit" name="action" value="generate">Generate draft from saved and current answers</button>
+</div>
+</form>
+{% endif %}
+</section>
+<aside class="card stack">
+<h2>Statement of Work</h2>
+{% if interview and interview.draft %}
+<form method="post" class="stack">
+{{ hidden() }}
+<label>Edit draft<textarea name="draft" maxlength="60000" rows="16" required>{{ interview.draft }}</textarea></label>
+<button class="button outline" type="submit" name="action" value="preview">Save and preview</button>
+<label class="check"><input type="checkbox" name="approve" value="1"><span>I approve the exact draft above for client review.</span></label>
+<button class="button" type="submit" name="action" value="share">Approve and create private link</button>
+</form>
+<details><summary>Preview saved draft</summary><div class="agreement-text">{{ interview.draft }}</div></details>
+{% else %}<p class="helper">Generate a draft after entering your answers. Missing terms will be marked for review.</p>{% endif %}
+{% if versions %}
+<h2>Shared versions</h2>
+<ul class="simple-list">
+{% for item in versions %}
+<li>
+{% if item.superseded %}Replaced{% elif item.accepted %}Accepted {{ item.accepted }} UTC{% else %}Awaiting acceptance{% endif %}
+{% if not item.superseded %}<a href="{{ item.url }}">Open private review link</a><label>Link to share<input readonly value="{{ item.url }}"></label>{% endif %}
+</li>
+{% endfor %}
+</ul>
+{% endif %}
+</aside>
+</div>
+{% elif page == 'agreement_client' %}
+<section class="card stack">
+<p class="overline">{{ project.name }}</p>
+<h1>Statement of Work</h1>
+<div class="agreement-text">{{ version.body }}</div>
+{% if version.accepted %}
+<p role="status">Accepted {{ version.accepted }} UTC</p>
+{% else %}
+<form method="post" action="{{ review_url }}" class="stack">
+{{ hidden() }}
+<label class="check"><input type="checkbox" name="accept" value="1" required><span>I accept this exact version of the Statement of Work.</span></label>
+<button class="button" type="submit">Accept Statement of Work</button>
+</form>
+{% endif %}
+</section>
+
 {% elif page == 'project' %}
 <a class="back" href="/workspace">← All projects</a>
 <div class="heading"><div><p class="overline">{{ project.client }}</p><h1>{{ project.name }}</h1><p>Establish the baseline and compare it with the client's latest request.</p></div>{% if history %}<a class="button outline" href="/changes/{{ history[0].id }}">Open latest review</a>{% endif %}</div>
+{% if agency.email %}<p><a href="/projects/{{ project.id }}/agreement">Create or manage agreement with AI</a></p>{% endif %}
 <form action="/projects/{{ project.id }}/analyze" method="post" enctype="multipart/form-data" class="layout" data-busy="Reviewing request…">
 {{ hidden() }}
 <section class="card stack">
 <div><p class="overline">Original scope</p><h2>What was agreed?</h2></div>
+{% if baseline %}<p>Using the Statement of Work accepted {{ baseline.accepted }} UTC.</p><details><summary>View accepted scope</summary><div class="agreement-text">{{ baseline.body }}</div></details>{% else %}
 <label>Agreement text<textarea name="agreement" rows="10" maxlength="60000" placeholder="Paste the agreement or enter original deliverables and exclusions.">{{ project.agreement or '' }}</textarea></label>
 <label>Agreement PDF <span class="helper">Optional</span><input name="pdf" type="file" accept=".pdf,application/pdf"><span class="helper">Text-based PDF, up to 4 MB and 12 pages. Uploading a file uses it as the agreement source.</span></label>
 <label class="check"><input type="checkbox" name="confirmed" value="1" required><span>I confirm this reflects the agreed scope.</span></label>
+{% endif %}
 </section>
 <section class="card stack">
 <div><p class="overline">Change request</p><h2>What does the client want now?</h2></div>
@@ -138,6 +232,7 @@
 {% elif page == 'change' %}
 <a class="back" href="/projects/{{ project.id }}">← {{ project.name }}</a>
 <div class="heading"><div><p class="overline">{{ project.client }}</p><h1>Scope review</h1><p>{{ change.label }}</p></div>{{ tag(change.state) }}</div>
+{% if counteroffer %}<section class="card line-top"><h2>Buyer counteroffer</h2><p>Budget {{ counteroffer.budget|money }}</p><p class="agreement-text">{{ counteroffer.note }}</p><p>Review this request before pricing and publishing any revised quote.</p></section>{% endif %}
 {% set is_draft = change.state in ['draft','reviewed'] %}
 <form class="layout" method="post" action="/changes/{{ change.id }}/publish" data-review {% if is_draft %}data-busy="Publishing quote…"{% endif %}>
 {{ hidden() }}
@@ -169,7 +264,7 @@
 {% set priced = change.lines|selectattr('decision','equalto','extra')|sum(attribute='price') %}
 <div class="big-money" data-subtotal aria-live="polite">{{ priced|money }}</div>
 <p class="helper">Additional scope · USD</p>
-{% if is_draft %}<p>Review evidence and prices before publishing the client offer.</p><button class="button wide" type="submit">Approve and share</button>
+{% if is_draft %}{% if settings and settings.hourly_rate %}<p class="helper">Agency hourly rate {{ settings.hourly_rate|money }} per hour</p>{% endif %}<p>Review evidence and prices before publishing the client offer.</p><button class="button wide" type="submit">Approve and share</button>
 {% elif change.share_url %}
 <label>Client quotation link<input readonly value="{{ change.share_url }}" data-share></label>
 <div class="actions"><button type="button" class="button outline" data-copy>Copy link</button><a class="button" href="{{ change.share_url }}" target="_blank" rel="noopener noreferrer">Open client view</a></div>
@@ -275,6 +370,16 @@
 <button class="button" type="submit">Accept selected package</button>
 </form>
 {% endif %}
+<details class="line-top" id="counteroffer"{% if counteroffer %} open{% endif %}>
+<summary>Send a counteroffer for agency review</summary>
+{% if counteroffer %}<p role="status">Counteroffer sent at {{ counteroffer.budget|money }}. The published quote remains available.</p>{% endif %}
+<form action="{{ root }}/counteroffer" method="post" class="stack">
+{{ hidden() }}
+<label>Proposed total (USD)<input name="budget" inputmode="decimal" required></label>
+<label>What would you like the agency to consider?<textarea name="note" rows="3" maxlength="1000" required></textarea></label>
+<button class="button outline" type="submit">Send to agency</button>
+</form>
+</details>
 <form action="{{ root }}/decline" method="post" class="line-top">{{ hidden() }}<button class="text-button" type="submit">Decline quotation</button></form>
 </aside>
 </div>
