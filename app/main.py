@@ -1,4 +1,5 @@
 import asyncio
+from decimal import Decimal
 from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 from hashlib import scrypt, sha256
@@ -22,7 +23,8 @@ from starlette.concurrency import run_in_threadpool
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-from .db import Agency, Base, Change, Event, Login, Project, Session, engine, now, uid
+from .db import Agency, AgencySettings, AgreementInterview, AgreementVersion, Base, Change, Counteroffer, Event, Login, Project, QuoteTerms, Session, engine, now, uid
+from .agreement import TOPICS, extract_terms, statement
 from .buyer_chat import answer as answer_buyer_question
 from .pricing import options, parse_dollars
 from .review import extract_pdf, is_sample_agreement, is_sample_requests, review
@@ -56,6 +58,7 @@ class PrivateLinks(logging.Filter):
         if isinstance(record.args, tuple) and len(record.args) == 5:
             client, method, path, version, status = record.args
             path = re.sub(r"(/r/)[0-9a-f]{64}", r"\1<private>", path)
+            path = re.sub(r"(/agreements/[0-9a-f]{32}/)[0-9a-f]{64}", r"<private>", path)
             record.args = client, method, path, version, status
         return True
 
@@ -265,7 +268,7 @@ async def register(request: Request):
         agency = Agency(name=name, email=email, password=hashed)
         db.add(agency)
         try:
-            return sign_in(db, agency, "/workspace", request)
+            return sign_in(db, agency, "/setup", request)
         except IntegrityError:
             return page(request, "signup", 409, error="That email could not be registered. Try logging in.")
 
@@ -280,7 +283,7 @@ async def authenticate(request: Request):
         valid = await run_in_threadpool(password_matches, password[:128], agency.password if agency else DUMMY_HASH)
         if not agency or len(password) > 128 or not valid:
             return page(request, "login", 401, error="Check your email and password.")
-        return sign_in(db, agency, "/workspace", request)
+        return sign_in(db, agency, "/workspace" if db.get(AgencySettings, agency.id) else "/setup", request)
 
 
 @app.post("/logout")
@@ -316,6 +319,44 @@ async def start_demo(request: Request):
         return sign_in(db, agency, f"/projects/{project.id}", request)
 
 
+@app.get("/setup")
+def setup(request: Request):
+    with Session() as db:
+        agency = owner(request, db)
+        if agency.email is None:
+            raise HTTPException(404, "Agency settings are available to registered accounts.")
+        settings = db.get(AgencySettings, agency.id)
+        return page(request, "setup", agency=agency, values={
+            "name": agency.name,
+            "hourly_rate": f"{Decimal(settings.hourly_rate) / 100:.2f}" if settings and settings.hourly_rate is not None else "",
+            "deposit": f"{Decimal(settings.deposit_bps) / 100:f}" if settings else "30",
+        })
+
+
+@app.post("/setup")
+async def save_setup(request: Request):
+    data = await form(request)
+    with Session() as db:
+        agency = owner(request, db)
+        if agency.email is None:
+            raise HTTPException(404, "Agency settings are available to registered accounts.")
+        values = {key: field(data, key, limit, required=False)
+                  for key, limit in (("name", 120), ("hourly_rate", 15), ("deposit", 6))}
+        try:
+            hourly_rate = parse_dollars(values["hourly_rate"]) if values["hourly_rate"] else None
+            deposit_bps = parse_dollars(values["deposit"])
+            if not values["name"] or hourly_rate == 0 or not 0 <= deposit_bps <= 10000:
+                raise ValueError()
+        except ValueError:
+            return page(request, "setup", 422, agency=agency, values=values,
+                        error="Enter an agency name, a positive hourly rate if applicable, and a deposit from 0 to 100%.")
+        db.execute(select(Agency.id).where(Agency.id == agency.id).with_for_update()).first()
+        agency.name = values["name"]
+        db.merge(AgencySettings(agency_id=agency.id, hourly_rate=hourly_rate, deposit_bps=deposit_bps))
+        db.commit()
+        return destination("/workspace")
+
+
 @app.get("/workspace")
 def workspace(request: Request):
     with Session() as db:
@@ -335,14 +376,130 @@ async def new_project(request: Request):
                           client=field(data, "client", 120), email=email_field(data))
         db.add(project)
         db.commit()
-        return destination(f"/projects/{project.id}")
+        return destination(f"/projects/{project.id}/agreement" if data.get("create_agreement") and agency.email
+                           else f"/projects/{project.id}")
+
+
+def accepted_agreement(db, project_id):
+    return db.scalar(select(AgreementVersion).where(
+        AgreementVersion.project_id == project_id, AgreementVersion.accepted.is_not(None)
+    ).order_by(AgreementVersion.accepted.desc(), AgreementVersion.id.desc()).limit(1))
+
+
+def agreement_link(version):
+    signature = hmac.new(SECRET.encode(), f"agreement:{version.id}".encode(), "sha256").hexdigest()
+    return f"/agreements/{version.id}/{signature}"
+
+
+def agreement_editor(request, db, project, agency, interview=None, error=None, code=200):
+    versions = list(db.scalars(select(AgreementVersion).where(
+        AgreementVersion.project_id == project.id
+    ).order_by(AgreementVersion.created.desc())))
+    for version in versions:
+        version.url = ORIGIN + agreement_link(version)
+    return page(request, "agreement_setup", code, project=project, agency=agency, interview=interview,
+                topics=TOPICS, versions=versions, error=error)
+
+
+@app.get("/projects/{project_id}/agreement")
+def agreement_setup(request: Request, project_id: str):
+    with Session() as db:
+        project, agency = own_project(request, db, project_id)
+        if agency.email is None:
+            raise HTTPException(403, "Create an agency workspace to build an agreement.")
+        return agreement_editor(request, db, project, agency, db.get(AgreementInterview, project.id))
+
+
+@app.post("/projects/{project_id}/agreement")
+async def save_agreement(request: Request, project_id: str):
+    data = await form(request)
+    action = field(data, "action", 20)
+    if action not in {"brief", "answers", "generate", "preview", "share"}:
+        raise HTTPException(422, "Choose an agreement action.")
+    with Session() as db:
+        project, agency = own_project(request, db, project_id)
+        if agency.email is None:
+            raise HTTPException(403, "Create an agency workspace to build an agreement.")
+        if action == "brief":
+            brief = field(data, "brief", 4000)
+            throttle(request, "agreement-ai", 8)
+            suggestions, label = await run_in_threadpool(extract_terms, brief)
+        db.execute(select(Project.id).where(Project.id == project.id).with_for_update()).first()
+        interview = db.get(AgreementInterview, project_id)
+        if interview is None:
+            interview = AgreementInterview(project_id=project_id, brief="", answers={}, suggestions={}, draft="", label="")
+            db.add(interview)
+        if action == "brief":
+            interview.brief, interview.suggestions, interview.label = brief, suggestions, label
+        elif action in {"answers", "generate"}:
+            updated = {**interview.answers, **{
+                topic: field(data, topic, 4000, required=False) for topic in TOPICS if topic in data
+            }}
+            if updated != interview.answers or action == "generate":
+                interview.draft = statement(updated) if action == "generate" else ""
+            interview.answers = updated
+        else:
+            interview.draft = field(data, "draft", 60000)
+            if action == "share":
+                if (not data.get("approve") or any(not interview.answers.get(topic) for topic in TOPICS)
+                        or "[Needs review]" in interview.draft):
+                    db.commit()
+                    return agreement_editor(request, db, project, agency, interview,
+                                            "Complete the interview, resolve review markers and approve the exact draft.", 422)
+                db.execute(update(AgreementVersion).where(
+                    AgreementVersion.project_id == project_id, AgreementVersion.accepted.is_(None)
+                ).values(superseded=True))
+                db.add(AgreementVersion(project_id=project_id, body=interview.draft))
+        db.commit()
+        return destination(f"/projects/{project_id}/agreement")
+
+
+def shared_agreement(db, version_id, signature):
+    if not re.fullmatch(r"[0-9a-f]{32}", version_id):
+        raise HTTPException(404, "Agreement unavailable.")
+    version = db.get(AgreementVersion, version_id)
+    if not version or not hmac.compare_digest(agreement_link(version).rsplit("/", 1)[-1], signature):
+        raise HTTPException(404, "Agreement unavailable.")
+    if version.superseded:
+        raise HTTPException(410, "This agreement was replaced. Ask the agency for its current link.")
+    return version
+
+
+@app.get("/agreements/{version_id}/{signature}")
+def client_agreement(request: Request, version_id: str, signature: str):
+    with Session() as db:
+        version = shared_agreement(db, version_id, signature)
+        project = db.get(Project, version.project_id)
+        return page(request, "agreement_client", project=project, version=version, review_url=agreement_link(version))
+
+
+@app.post("/agreements/{version_id}/{signature}")
+async def accept_agreement(request: Request, version_id: str, signature: str):
+    data = await form(request)
+    if not data.get("accept"):
+        raise HTTPException(422, "Confirm acceptance of this exact Statement of Work.")
+    with Session() as db:
+        version = shared_agreement(db, version_id, signature)
+        project_id = version.project_id
+        db.execute(select(Project.id).where(Project.id == project_id).with_for_update()).first()
+        result = db.execute(update(AgreementVersion).where(
+            AgreementVersion.id == version_id, AgreementVersion.accepted.is_(None),
+            AgreementVersion.superseded.is_(False)
+        ).values(accepted=now()))
+        if not result.rowcount:
+            db.refresh(version)
+            if version.superseded:
+                raise HTTPException(410, "This agreement was replaced.")
+        db.commit()
+        return destination(agreement_link(version))
+
 
 
 @app.get("/projects/{project_id}")
 def project_page(request: Request, project_id: str):
     with Session() as db:
         project, agency = own_project(request, db, project_id)
-        return page(request, "project", project=project, agency=agency, history=project_changes(db, project.id))
+        return page(request, "project", project=project, agency=agency, history=project_changes(db, project.id), baseline=accepted_agreement(db, project.id))
 
 
 @app.post("/projects/{project_id}/analyze")
@@ -351,14 +508,15 @@ async def analyze(request: Request, project_id: str):
     data = await form(request)
     with Session() as db:
         project, agency = own_project(request, db, project_id)
-        agreement = field(data, "agreement", 60000, required=False)
+        baseline = accepted_agreement(db, project.id)
+        agreement = baseline.body if baseline else field(data, "agreement", 60000, required=False)
         new_request = field(data, "new_request", 12000)
         try:
             upload = data.get("pdf")
-            if getattr(upload, "filename", ""):
+            if not baseline and getattr(upload, "filename", ""):
                 agreement = await run_in_threadpool(extract_pdf, await upload.read(4 * 1024 * 1024 + 1))
             project.agreement, project.new_request = agreement, new_request
-            if not agreement or not data.get("confirmed"):
+            if not agreement or (not baseline and not data.get("confirmed")):
                 raise ValueError("Provide the original agreement and confirm it reflects the agreed scope.")
             sample = is_sample_agreement(agreement) and is_sample_requests(new_request)
             if agency.email is None and not sample:
@@ -366,7 +524,7 @@ async def analyze(request: Request, project_id: str):
             lines, label = await run_in_threadpool(lambda: review(agreement, new_request, sample=sample))
         except ValueError as error:
             return page(request, "project", 422, error=str(error), project=project, agency=agency,
-                        history=project_changes(db, project.id))
+                        history=project_changes(db, project.id), baseline=accepted_agreement(db, project.id))
         change = Change(project_id=project.id, agreement=agreement, new_request=new_request, lines=lines, label=label)
         db.add(change)
         db.commit()
@@ -378,15 +536,19 @@ def change_page(request: Request, change_id: str):
     with Session() as db:
         change, project, agency = own_change(request, db, change_id)
         change.share_url = f"{ORIGIN}/r/{share_token(change)}" if change.token_hash else ""
-        return page(request, "change", project=project, change=change, agency=agency)
+        return page(request, "change", project=project, change=change, agency=agency,
+                    settings=db.get(AgencySettings, agency.id), counteroffer=db.get(Counteroffer, change.id))
 
 
 @app.post("/changes/{change_id}/publish")
 async def publish(request: Request, change_id: str):
     data = await form(request)
     with Session() as db:
-        change, project, _ = own_change(request, db, change_id)
+        change, project, agency = own_change(request, db, change_id)
         db.execute(select(Project.id).where(Project.id == project.id).with_for_update()).first()
+        baseline = accepted_agreement(db, project.id)
+        if baseline and change.agreement != baseline.body:
+            raise HTTPException(409, "The accepted scope changed. Review the request again before sharing.")
         lines = [dict(line) for line in change.lines]
         for line in lines:
             key = line["id"]
@@ -421,25 +583,35 @@ async def publish(request: Request, change_id: str):
             state="published", lines=lines, token_hash=digest(share_token(change)), expires=now() + timedelta(days=7)))
         if not result.rowcount:
             raise HTTPException(409, "This quotation is already published.")
+        settings = db.get(AgencySettings, agency.id)
+        if settings:
+            db.add(QuoteTerms(change_id=change.id, deposit_bps=settings.deposit_bps))
         db.execute(update(Change).where(Change.project_id == project.id, Change.id != change.id,
                                        Change.state == "published").values(state="superseded"))
         db.commit()
         return destination(f"/changes/{change.id}")
 
 
+def quote_deposit(db, change):
+    terms = db.get(QuoteTerms, change.id)
+    return terms.deposit_bps if terms else 3000
+
+
 def buyer_page(request, db, token, budget=None, required=(), quoted=None, chat_answer=None):
     change, project, agency = buy_context(db, token)
     if quoted is None and change.state == "published":
-        quoted = options(change.lines, None)
+        quoted = options(change.lines, None, deposit_bps=quote_deposit(db, change))
     return page(request, "buyer", change=change, project=project, agency=agency,
-                token=token, options=quoted or {}, budget=budget, required=required, chat_answer=chat_answer)
+                token=token, options=quoted or {}, budget=budget, required=required, chat_answer=chat_answer,
+                counteroffer=db.get(Counteroffer, change.id))
 
 
-def priced(data, change):
+def priced(data, change, db):
     raw = str(data.get("budget", "")).strip()
     required = data.getlist("required")
     try:
-        result = options(change.lines, parse_dollars(raw) if raw else None, required)
+        result = options(change.lines, parse_dollars(raw) if raw else None, required,
+                         deposit_bps=quote_deposit(db, change))
     except ValueError:
         raise HTTPException(422, "Enter a valid USD budget and choose services from this quotation.")
     return raw, required, result
@@ -458,7 +630,7 @@ async def counter(request: Request, token: str):
         change, _, _ = buy_context(db, token)
         if change.state != "published":
             raise HTTPException(409, "This quotation is no longer open.")
-        budget, required, quoted = priced(data, change)
+        budget, required, quoted = priced(data, change, db)
         return buyer_page(request, db, token, budget, required, quoted)
 
 
@@ -473,11 +645,31 @@ async def buyer_chat(request: Request, token: str):
         if change.state != "published":
             raise HTTPException(409, "This quotation is no longer open.")
         lines = change.lines
-    answer = await run_in_threadpool(answer_buyer_question, question, lines, budget, data.getlist("required"))
+        deposit_bps = quote_deposit(db, change)
+    answer = await run_in_threadpool(answer_buyer_question, question, lines, budget, data.getlist("required"), deposit_bps)
     if "text/html" in request.headers.get("accept", ""):
         with Session() as db:
             return buyer_page(request, db, token, chat_answer=answer)
     return {"answer": answer}
+
+
+@app.post("/r/{token}/counteroffer")
+async def submit_counteroffer(request: Request, token: str):
+    data = await form(request)
+    try:
+        budget = parse_dollars(field(data, "budget", 20))
+    except ValueError:
+        raise HTTPException(422, "Enter a valid USD counteroffer budget.")
+    note = field(data, "note", 1000)
+    throttle(request, "counteroffer", 12)
+    with Session() as db:
+        change, _, _ = buy_context(db, token)
+        state = db.scalar(select(Change.state).where(Change.id == change.id).with_for_update())
+        if state != "published":
+            raise HTTPException(409, "This quotation is no longer open.")
+        db.merge(Counteroffer(change_id=change.id, budget=budget, note=note))
+        db.commit()
+        return destination(f"/r/{token}#counteroffer")
 
 
 @app.post("/r/{token}/accept")
@@ -488,7 +680,7 @@ async def accept(request: Request, token: str):
         raise HTTPException(422, "Confirm that you agree to the selected package.")
     with Session() as db:
         change, _, agency = buy_context(db, token)
-        _, _, quoted = priced(data, change)
+        _, _, quoted = priced(data, change, db)
         selected = quoted.get(field(data, "choice", 20))
         if not selected:
             raise HTTPException(422, "Select an available package.")

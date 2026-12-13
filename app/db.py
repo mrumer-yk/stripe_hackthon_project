@@ -26,6 +26,13 @@ class Agency(Base):
     password: Mapped[str | None] = mapped_column(Text)
 
 
+class AgencySettings(Base):
+    __tablename__ = "sp_agency_settings"
+    agency_id: Mapped[str] = mapped_column(ForeignKey("sp_agencies.id"), primary_key=True)
+    hourly_rate: Mapped[int | None]
+    deposit_bps: Mapped[int]
+
+
 class Login(Base):
     __tablename__ = "sp_sessions"
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -42,6 +49,28 @@ class Project(Base):
     email: Mapped[str] = mapped_column(String(254))
     agreement: Mapped[str] = mapped_column(Text, default="")
     new_request: Mapped[str] = mapped_column(Text, default="")
+
+
+class AgreementInterview(Base):
+    __tablename__ = "sp_agreement_interviews"
+    project_id: Mapped[str] = mapped_column(ForeignKey("sp_projects.id"), primary_key=True)
+    brief: Mapped[str] = mapped_column(Text, default="")
+    answers: Mapped[dict] = mapped_column(JSON, default=dict)
+    suggestions: Mapped[dict] = mapped_column(JSON, default=dict)
+    label: Mapped[str] = mapped_column(Text, default="")
+    draft: Mapped[str] = mapped_column(Text, default="")
+
+
+class AgreementVersion(Base):
+    __tablename__ = "sp_agreement_versions"
+    id: Mapped[str] = mapped_column(primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("sp_projects.id"), index=True)
+    body: Mapped[str] = mapped_column(Text)
+    created: Mapped[datetime] = mapped_column(DateTime, default=now)
+    accepted: Mapped[datetime | None] = mapped_column(DateTime)
+    superseded: Mapped[bool] = mapped_column(default=False)
+
+
 
 
 class Change(Base):
@@ -63,6 +92,19 @@ class Change(Base):
     item: Mapped[str | None] = mapped_column(String(128))
     invoice_url: Mapped[str | None] = mapped_column(Text)
     payment_state: Mapped[str] = mapped_column(String(24), default="unpaid")
+
+
+class QuoteTerms(Base):
+    __tablename__ = "sp_quote_terms"
+    change_id: Mapped[str] = mapped_column(ForeignKey("sp_changes.id"), primary_key=True)
+    deposit_bps: Mapped[int]
+
+
+class Counteroffer(Base):
+    __tablename__ = "sp_counteroffers"
+    change_id: Mapped[str] = mapped_column(ForeignKey("sp_changes.id"), primary_key=True)
+    budget: Mapped[int]
+    note: Mapped[str] = mapped_column(Text)
 
 
 class Event(Base):

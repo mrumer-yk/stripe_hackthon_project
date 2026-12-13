@@ -55,7 +55,7 @@ def _money(cents):
     return f"${cents // 100:,}.{cents % 100:02d}"
 
 
-def answer(question, lines, budget, required):
+def answer(question, lines, budget, required, deposit_bps=3000):
     changes_price = bool(PRICE_CHANGE.search(question))
     if changes_price or BUDGET_REQUEST.search(question):
         amounts = BUDGET.findall(question)
@@ -66,7 +66,7 @@ def answer(question, lines, budget, required):
             return f"What is your total budget in USD? {DISCOUNT}"
         try:
             limit = parse_dollars(raw)
-            packages = options(lines, limit, required, discount_bps=0)
+            packages = options(lines, limit, required, discount_bps=0, deposit_bps=deposit_bps)
         except ValueError:
             return f"Enter a valid USD budget and select must-haves from this quote. {DISCOUNT}"
         offer = next((item for item in packages.values() if item["ids"] and not item["over"]), None)

@@ -165,7 +165,12 @@ def _validated(items: list[Classification], requests: dict[str, str], sources: d
                 for candidate in sources.values()
                 for clause in re.split(r"[.;\n]", candidate.text)
             )
-            justified = bool(relevant and EXCLUDED.search(excerpt) and not conflict)
+            english_only = (
+                item.service_id == "multilingual"
+                and any(alias in title.casefold() and alias in request for alias in aliases)
+                and bool(re.fullmatch(r"english only at launch[.!]?", excerpt.strip(), re.I))
+            )
+            justified = bool((english_only or (relevant and EXCLUDED.search(excerpt))) and not conflict)
         elif decision == "previously_paid":
             request = requests[item.request_id]
             calendar_expansion = "calendar" in request.casefold() and CALENDAR_EXPANSION.search(request)
